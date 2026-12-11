@@ -121,6 +121,7 @@ const PaymentHistory: React.FC<PaymentHistoryProps> = ({ canDeletePayments }) =>
     balanceStatus: 'all' as 'all' | 'debtors' | 'creditors',
     studentGrade: '',
     studentSection: '',
+    reference: '',
     page: 1,
     limit: 20,
   });
@@ -204,6 +205,7 @@ const PaymentHistory: React.FC<PaymentHistoryProps> = ({ canDeletePayments }) =>
         studentGrade: filters.studentGrade || undefined,
         studentSection: filters.studentSection || undefined,
         paymentMethod: view === 'pago_movil' ? 'pago_movil' : undefined,
+        reference: filters.reference || undefined,
       });
       if (response.result) {
         setTransactions(response.content.transactions);
@@ -240,6 +242,7 @@ const PaymentHistory: React.FC<PaymentHistoryProps> = ({ canDeletePayments }) =>
       search: '', studentId: '', representativeId: '',
       startDate: '', endDate: '', createdByRole: '',
       balanceStatus: 'all', studentGrade: '', studentSection: '',
+      reference: '',
       page: 1, limit: 20
     });
     setRepSearchTerm('');
@@ -314,6 +317,7 @@ const PaymentHistory: React.FC<PaymentHistoryProps> = ({ canDeletePayments }) =>
         studentGrade: filters.studentGrade || undefined,
         studentSection: filters.studentSection || undefined,
         paymentMethod: view === 'pago_movil' ? 'pago_movil' : undefined,
+        reference: filters.reference || undefined,
         page,
         limit,
       });
@@ -625,6 +629,16 @@ const PaymentHistory: React.FC<PaymentHistoryProps> = ({ canDeletePayments }) =>
             <div>
               <label className="block text-sm font-semibold text-gray-600 mb-1">Buscar</label>
               <input type="text" value={filters.search} onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))} placeholder="Referencia, descripción..." className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-gray-600 mb-1">Buscar por Referencia</label>
+              <input
+                type="text"
+                value={filters.reference}
+                onChange={(e) => setFilters(prev => ({ ...prev, reference: e.target.value, page: 1 }))}
+                placeholder="Ej: 123456"
+                className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl"
+              />
             </div>
             <div className="relative">
               <label className="block text-sm font-semibold text-gray-600 mb-1">Representante</label>
