@@ -115,7 +115,7 @@ export default function AdminDashboard() {
 
   // 🔽 Función para navegar al ranking con filtro
   const goToRanking = (type: 'all' | 'debtors' | 'up_to_date' | 'creditors') => {
-    navigate(`/admin/ranking?type=${type}`);
+    navigate(`${sessionContext.nivel === 7 ? '/socio/ranking' : '/admin/ranking'}?type=${type}`);
   };
 
   useEffect(() => {
@@ -294,8 +294,8 @@ export default function AdminDashboard() {
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between">
           <div>
-            <h1 className="text-2xl md:text-3xl font-bold mb-2">Dashboard Administrativo</h1>
-            <p className="text-indigo-200">Sistema de Gestión Escolar - {sessionContext.sesionUser || 'Administrador'}</p>
+            <h1 className="text-2xl md:text-3xl font-bold mb-2">{sessionContext.nivel === 7 ? 'Dashboard SOCIO' : 'Dashboard Administrativo'}</h1>
+            <p className="text-indigo-200">Sistema de Gestión Escolar - {sessionContext.sesionUser || (sessionContext.nivel === 7 ? 'SOCIO' : 'Administrador')}</p>
             <div className="flex items-center mt-2 space-x-4 text-sm">
               <span className="flex items-center"><FaClock className="mr-2" /> Última actualización: {lastUpdated || 'No disponible'}</span>
               <button onClick={loadDashboardData} disabled={loading} className="flex items-center bg-white/20 hover:bg-white/30 px-3 py-1 rounded-lg transition-colors disabled:opacity-50">

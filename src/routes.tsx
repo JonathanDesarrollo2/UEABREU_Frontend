@@ -88,8 +88,9 @@ function ListRoutes() {
         </Route>
 
         {/* Rutas SOCIO */}
-        <Route path="/socio" element={<FuncionalLayout />}>
-          <Route index element={<FuncionalDashboard />} />
+        <Route path="/socio" element={<AdminLayout />}>
+          <Route index element={<AdminDashboard />} />
+          <Route path="ranking" element={<StudentsRanking />} />
         </Route>
 
         {/* Rutas Secretario */}
