@@ -97,6 +97,7 @@ const DoughnutChart: React.FC<{ debtors: number; creditors: number; zero: number
 export default function FuncionalDashboard() {
   const sessionContext = useOutletContext<SessionContext>();
   const navigate = useNavigate();
+  const isSocio = sessionContext.nivel === 7;
 
   // Estados de los representantes recientes
   const [representatives, setRepresentatives] = useState<RepRow[]>([]);
@@ -297,6 +298,7 @@ export default function FuncionalDashboard() {
       </div>
 
       {/* ── BOTONES DE ACCIÓN RÁPIDA ── */}
+      {!isSocio && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
         <motion.button
           initial={{ opacity: 0, y: 20 }}
@@ -335,11 +337,13 @@ export default function FuncionalDashboard() {
           <FaArrowRight className="text-gray-300 group-hover:text-green-500 group-hover:translate-x-1 transition-all" />
         </motion.button>
       </div>
+      )}
 
       {/* ── GRÁFICOS Y MÉTRICAS (ADMIN) ── */}
       {!loadingStats && stats && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
           {/* Gráfico de Dona */}
+          {!isSocio && (
           <motion.div
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
@@ -357,6 +361,7 @@ export default function FuncionalDashboard() {
               zero={stats.chartData.zeroBalance.length}
             />
           </motion.div>
+          )}
 
           {/* Top Deudores */}
           <motion.div
@@ -397,6 +402,7 @@ export default function FuncionalDashboard() {
       )}
 
       {/* ── ÚLTIMOS REPRESENTANTES ── */}
+      {!isSocio && (
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -452,6 +458,7 @@ export default function FuncionalDashboard() {
           </div>
         )}
       </motion.div>
+      )}
 
       <motion.div
         initial={{ opacity: 0 }}

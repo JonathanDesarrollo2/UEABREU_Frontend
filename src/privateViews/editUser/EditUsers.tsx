@@ -226,7 +226,7 @@ export default function EditUser() {
         username: formData.username,
         nivel: formData.nivel,
         userstatus: formData.userstatus,
-        ...(formData.nivel === 2 ? { phone: formData.phone, identityCard: formData.identityCard } : {}),
+        ...([2, 3, 4, 5, 6, 7].includes(formData.nivel) ? { phone: formData.phone, identityCard: formData.identityCard } : {}),
         representativeData: {
           fullName: formData.representativeData.fullName,
           identityCard: formData.representativeData.identityCard,
@@ -354,21 +354,28 @@ export default function EditUser() {
                 defaultValue={userData?.nivel || 1}
                 options={[
                   { value: 1, text: 'Representante' },
-                  { value: 2, text: 'Administrador' },
+                  { value: 2, text: 'Administrador Principal' },
+                  { value: 3, text: 'Funcional' },
+                  { value: 4, text: 'Secretario' },
+                  { value: 5, text: 'Administrativo 2' },
+                  { value: 6, text: 'Coordinador de Evaluación' },
+                  { value: 7, text: 'SOCIO' },
                 ]}
               />
               <FormField type="password" id="userpass" label="Nueva Contraseña (opcional)" register={register} error={errors.userpass} />
               <FormField type="password" id="userrepass" label="Confirmar Contraseña" register={register} error={errors.userrepass} />
               <FormField type="checkbox" id="userstatus" label="Usuario Activo" register={register} />
-              {currentNivel === 2 && (
+              {[2, 3, 4, 5, 6, 7].includes(currentNivel) && (
                 <>
-                  <FormField id="phone" label="Teléfono del administrador *" required register={register} error={errors.phone} />
-                  <FormField id="identityCard" label="Cédula del administrador *" required register={register} error={errors.identityCard} />
+                  <FormField id="phone" label="Teléfono *" required register={register} error={errors.phone} />
+                  <FormField id="identityCard" label="Cédula *" required register={register} error={errors.identityCard} />
                 </>
               )}
             </div>
           </div>
 
+          {currentNivel === 1 && (
+            <>
           {/* Datos del representante */}
           <CollapsibleSection title="Datos del Representante">
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2 max-w-4xl mx-auto">
@@ -395,7 +402,6 @@ export default function EditUser() {
               </div>
             </div>
           </CollapsibleSection>
-
           {/* Estudiantes */}
           <CollapsibleSection title="Estudiantes">
             <div className="max-w-4xl mx-auto">
@@ -489,6 +495,8 @@ export default function EditUser() {
               })}
             </div>
           </CollapsibleSection>
+            </>
+          )}
 
           <div className="flex justify-center pt-4">
             <button

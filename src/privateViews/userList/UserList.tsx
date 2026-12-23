@@ -11,11 +11,12 @@ import type { TypeUserBuscar } from '../../types/user';
 const nivelOptions = [
   { value: 'all', label: 'Todos los roles' },
   { value: '1', label: 'Representante' },
-  { value: '2', label: 'Socio' },
-  { value: '3', label: 'Financiero' },
-  { value: '4', label: 'Administrativo' },
+  { value: '2', label: 'Administrador Principal' },
+  { value: '3', label: 'Funcional' },
+  { value: '4', label: 'Secretario' },
   { value: '5', label: 'Administrativo 2' },
   { value: '6', label: 'Coordinador de Evaluación' },
+  { value: '7', label: 'SOCIO' },
 ];
 
 interface Props {

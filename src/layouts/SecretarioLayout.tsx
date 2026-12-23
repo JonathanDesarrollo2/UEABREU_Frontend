@@ -65,7 +65,7 @@ export default function SecretarioLayout() {
 
             {sessionContext.sesionUser && (
               <div className="px-5 py-4 bg-gray-700 mx-3 mt-4 rounded-lg">
-                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Secretaría</p>
+                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Secretario</p>
                 <p className="text-white font-bold text-lg mt-1">{sessionContext.sesionUser}</p>
               </div>
             )}
@@ -103,7 +103,7 @@ export default function SecretarioLayout() {
 
             {sessionContext.sesionUser && (
               <div className="px-5 py-5 bg-gray-700 mx-4 mt-4 rounded-xl">
-                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Secretaría</p>
+                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Secretario</p>
                 <p className="text-white font-bold text-lg mt-2">{sessionContext.sesionUser}</p>
               </div>
             )}
@@ -146,14 +146,14 @@ export default function SecretarioLayout() {
         <header className="bg-gray-800 shadow-sm">
           <div className="flex justify-between items-center px-7 py-5">
             <div className="hidden lg:block">
-              <h1 className="text-2xl font-bold text-white">Panel de Secretaría</h1>
+              <h1 className="text-2xl font-bold text-white">Panel de Secretario</h1>
               <p className="text-gray-400 text-base mt-2 font-medium">Gestión de pagos</p>
             </div>
 
             <div className="flex items-center space-x-5">
               <div className="text-right hidden sm:block bg-gray-700 px-4 py-3 rounded-lg">
                 <p className="text-base font-bold text-white">{sessionContext.sesionUser}</p>
-                <p className="text-sm text-gray-400 font-medium">Secretaría</p>
+                <p className="text-sm text-gray-400 font-medium">Secretario</p>
               </div>
 
               <button

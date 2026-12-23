@@ -41,6 +41,9 @@ export default function AuthRedirector() {
       } else if (sessionContext.nivel === 6) {
         console.log('🎯 Redirigiendo a /coordinador');
         navigate('/coordinador', { replace: true });
+      } else if (sessionContext.nivel === 7) {
+        console.log('🎯 Redirigiendo a /socio');
+        navigate('/socio', { replace: true });
       } else {
         console.warn('⚠️ Nivel no reconocido:', sessionContext.nivel);
       }
