@@ -76,8 +76,20 @@ export default function ListAPIs({ data, readOnly = false }: ListAPIProps) {
         toast.success(`Sesión iniciada como ${selectedUser.userlogin}`);
         if (selectedUser.nivel === 1) {
           window.location.href = '/representante';
+        } else if (selectedUser.nivel === 2) {
+          window.location.href = '/admin';
+        } else if (selectedUser.nivel === 3) {
+          window.location.href = '/funcional';
+        } else if (selectedUser.nivel === 4) {
+          window.location.href = '/secretario';
+        } else if (selectedUser.nivel === 5) {
+          window.location.href = '/admin2';
+        } else if (selectedUser.nivel === 6) {
+          window.location.href = '/coordinador';
+        } else if (selectedUser.nivel === 7) {
+          window.location.href = '/socio';
         } else {
-          navigate('/admin/dashboard');
+          navigate('/app');
         }
         setSelectedUser(null);
       } else {

@@ -26,18 +26,21 @@ export default function FuncionalLayout() {
   const sessionContext = useOutletContext<SessionContext>();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const isSocio = sessionContext.nivel === 7;
 
   const handleLogout = () => {
     localStorage.removeItem('tokcattleraising_inCattleRanchCloud');
     navigate('/login');
   };
 
-  const menuItems = [
-    { name: 'Dashboard', icon: FaHome, path: '/funcional' },
-    { name: 'Nuevo Representante', icon: FaUserPlus, path: '/funcional/users/insert' },
-    { name: 'Representantes', icon: FaUser, path: '/funcional/users/list' },
-    { name: 'Estudiantes', icon: FaUserGraduate, path: '/funcional/students/list' },
-  ];
+  const menuItems = isSocio
+    ? [{ name: 'Resumen / Estadísticas', icon: FaHome, path: '/socio' }]
+    : [
+        { name: 'Dashboard', icon: FaHome, path: '/funcional' },
+        { name: 'Nuevo Representante', icon: FaUserPlus, path: '/funcional/users/insert' },
+        { name: 'Representantes', icon: FaUser, path: '/funcional/users/list' },
+        { name: 'Estudiantes', icon: FaUserGraduate, path: '/funcional/students/list' },
+      ];
 
   return (
     <div className="flex h-screen bg-gray-900">
@@ -67,7 +70,7 @@ export default function FuncionalLayout() {
 
             {sessionContext.sesionUser && (
               <div className="px-5 py-4 bg-gray-700 mx-3 mt-4 rounded-lg">
-                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Funcional</p>
+                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">{isSocio ? 'SOCIO' : 'Financiero'}</p>
                 <p className="text-white font-bold text-lg mt-1">{sessionContext.sesionUser}</p>
               </div>
             )}
@@ -105,7 +108,7 @@ export default function FuncionalLayout() {
 
             {sessionContext.sesionUser && (
               <div className="px-5 py-5 bg-gray-700 mx-4 mt-4 rounded-xl">
-                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Funcional</p>
+                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">{isSocio ? 'SOCIO' : 'Financiero'}</p>
                 <p className="text-white font-bold text-lg mt-2">{sessionContext.sesionUser}</p>
               </div>
             )}
@@ -148,14 +151,14 @@ export default function FuncionalLayout() {
         <header className="bg-gray-800 shadow-sm">
           <div className="flex justify-between items-center px-7 py-5">
             <div className="hidden lg:block">
-              <h1 className="text-2xl font-bold text-white">Panel Funcional</h1>
-              <p className="text-gray-400 text-base mt-2 font-medium">Gestión de representantes</p>
+              <h1 className="text-2xl font-bold text-white">{isSocio ? 'Panel SOCIO' : 'Panel Financiero'}</h1>
+              <p className="text-gray-400 text-base mt-2 font-medium">{isSocio ? 'Resumen y estadísticas financieras' : 'Gestión de representantes'}</p>
             </div>
 
             <div className="flex items-center space-x-5">
               <div className="text-right hidden sm:block bg-gray-700 px-4 py-3 rounded-lg">
                 <p className="text-base font-bold text-white">{sessionContext.sesionUser}</p>
-                <p className="text-sm text-gray-400 font-medium">Funcional</p>
+                <p className="text-sm text-gray-400 font-medium">{isSocio ? 'SOCIO' : 'Financiero'}</p>
               </div>
 
               <button

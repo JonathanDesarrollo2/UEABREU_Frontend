@@ -87,6 +87,11 @@ function ListRoutes() {
           <Route path="students/list" element={<AdminListStudentsBackend readOnly />} />
         </Route>
 
+        {/* Rutas SOCIO */}
+        <Route path="/socio" element={<FuncionalLayout />}>
+          <Route index element={<FuncionalDashboard />} />
+        </Route>
+
         {/* Rutas Secretario */}
         <Route path="/secretario" element={<SecretarioLayout />}>
           <Route index element={<SecretarioDashboard />} />

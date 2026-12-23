@@ -480,8 +480,9 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
   const isSecretario = nivel === 4;
   const isAdmin2 = nivel === 5;
   const isCoordinador = nivel === 6;
-  // Niveles que comparten los mismos campos (phone + identityCard): 2, 3, 4, 5 y 6
-  const requiresContactData = isAdministrator || isFuncional || isSecretario || isAdmin2 || isCoordinador;
+  const isSocio = nivel === 7;
+  // Niveles que comparten los mismos campos (phone + identityCard): 2, 3, 4, 5, 6 y 7
+  const requiresContactData = isAdministrator || isFuncional || isSecretario || isAdmin2 || isCoordinador || isSocio;
   const students = watch('studentsData') || [];
 
   // El selector se oculta mientras se verifica la sesión para evitar que se vea un instante
@@ -496,7 +497,7 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
   // Al seleccionar un rol distinto a representante se descartan los datos de
   // representante y estudiantes
   useEffect(() => {
-    if (nivel === 2 || nivel === 3 || nivel === 4 || nivel === 5 || nivel === 6) {
+    if (nivel === 2 || nivel === 3 || nivel === 4 || nivel === 5 || nivel === 6 || nivel === 7) {
       setValue('representativeData', undefined);
       setValue('studentsData', []);
     }
@@ -648,11 +649,13 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
                         defaultValue={1}
                         options={[
                           { value: 1, text: "Representante" },
-                          { value: 2, text: "Administrador" },
-                          { value: 3, text: "Funcional" },
-                          { value: 4, text: "Secretario" },
+                          { value: 2, text: "Administrador Principal" },
+                          { value: 3, text: "Financiero" },
+                          { value: 4, text: "Administrativo" },
                           { value: 5, text: "Administrativo 2" },
-                          { value: 6, text: "Coordinador de Evaluación" }                        ]}
+                          { value: 6, text: "Coordinador de Evaluación" },
+                          { value: 7, text: "SOCIO" }
+                        ]}
                       />
                     </div>
                   </div>
@@ -777,7 +780,7 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
 
             {isAdministrator && (
               <div className="bg-green-50 border border-green-200 rounded-xl p-6 max-w-4xl mx-auto text-center">
-                <h4 className="text-lg font-semibold text-green-800 mb-3">Usuario Administrador</h4>
+                <h4 className="text-lg font-semibold text-green-800 mb-3">Administrador Principal</h4>
                 <p className="text-gray-700">
                   Se registrará un usuario con permisos administrativos completos.
                   <br />
@@ -788,9 +791,9 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
 
             {isFuncional && (
               <div className="bg-teal-50 border border-teal-200 rounded-xl p-6 max-w-4xl mx-auto text-center">
-                <h4 className="text-lg font-semibold text-teal-800 mb-3">Usuario Funcional</h4>
+                <h4 className="text-lg font-semibold text-teal-800 mb-3">Usuario Financiero</h4>
                 <p className="text-gray-700">
-                  Se registrará un usuario con permisos funcionales.
+                  Se registrará un usuario con permisos financieros.
                   <br />
                   Este usuario podrá crear y consultar representantes, pero no tendrá acceso al resto del sistema.
                 </p>
@@ -799,9 +802,9 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
 
             {isSecretario && (
               <div className="bg-purple-50 border border-purple-200 rounded-xl p-6 max-w-4xl mx-auto text-center">
-                <h4 className="text-lg font-semibold text-purple-800 mb-3">Usuario Secretario</h4>
+                <h4 className="text-lg font-semibold text-purple-800 mb-3">Usuario Administrativo</h4>
                 <p className="text-gray-700">
-                  Se registrará un usuario con permisos de secretaría.
+                  Se registrará un usuario con permisos administrativos.
                   <br />
                   Este usuario podrá visualizar y registrar pagos, pero no tendrá acceso a la administración del sistema.
                 </p>
@@ -814,6 +817,16 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
                   Se registrará un usuario con permisos administrativos de nivel 2.
                   <br />
                   Podrá consultar tasas, ranking, historial de pagos y gestionar pagos y balance manual.
+                </p>
+              </div>
+            )}
+            {isSocio && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-6 max-w-4xl mx-auto text-center">
+                <h4 className="text-lg font-semibold text-emerald-800 mb-3">SOCIO</h4>
+                <p className="text-gray-700">
+                  Se registrará una cuenta SOCIO con acceso de lectura a estadísticas y resúmenes financieros.
+                  <br />
+                  No podrá crear usuarios ni ejecutar acciones administrativas destructivas.
                 </p>
               </div>
             )}
