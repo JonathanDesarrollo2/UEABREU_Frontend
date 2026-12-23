@@ -355,8 +355,8 @@ export default function EditUser() {
                 options={[
                   { value: 1, text: 'Representante' },
                   { value: 2, text: 'Administrador Principal' },
-                  { value: 3, text: 'Financiero' },
-                  { value: 4, text: 'Administrativo' },
+                  { value: 3, text: 'Funcional' },
+                  { value: 4, text: 'Secretario' },
                   { value: 5, text: 'Administrativo 2' },
                   { value: 6, text: 'Coordinador de Evaluación' },
                   { value: 7, text: 'SOCIO' },

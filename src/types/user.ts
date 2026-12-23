@@ -45,8 +45,8 @@ export interface TypeUserBuscar {
 export const NIVEL_LABELS: Record<number, string> = {
   1: 'Representante',
   2: 'Administrador Principal',
-  3: 'Financiero',
-  4: 'Administrativo',
+  3: 'Funcional',
+  4: 'Secretario',
   5: 'Administrativo 2',
   6: 'Coordinador de Evaluación',
   7: 'SOCIO',

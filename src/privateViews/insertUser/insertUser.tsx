@@ -466,7 +466,7 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
   }, [sessionContext?.nivel]);
 
   const sessionNivel = sessionContext?.nivel ?? apiNivel;
-  // Financiero (3), Secretario (4) y Administrativo 2 (5) solo pueden crear Representantes
+  // Funcional (3), Secretario (4) y Administrativo 2 (5) solo pueden crear Representantes
   const effectiveForceNivel = forceNivel ?? (sessionNivel === 3 || sessionNivel === 4 || sessionNivel === 5 ? 1 : undefined);
   const [formKey, setFormKey] = useState(0);
   const [bcvRate, setBcvRate] = useState<BCVRateResponse | null>(null);
@@ -650,8 +650,8 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
                         options={[
                           { value: 1, text: "Representante" },
                           { value: 2, text: "Administrador Principal" },
-                          { value: 3, text: "Financiero" },
-                          { value: 4, text: "Administrativo" },
+                          { value: 3, text: "Funcional" },
+                          { value: 4, text: "Secretario" },
                           { value: 5, text: "Administrativo 2" },
                           { value: 6, text: "Coordinador de Evaluación" },
                           { value: 7, text: "SOCIO" }
@@ -791,7 +791,7 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
 
             {isFuncional && (
               <div className="bg-teal-50 border border-teal-200 rounded-xl p-6 max-w-4xl mx-auto text-center">
-                <h4 className="text-lg font-semibold text-teal-800 mb-3">Usuario Financiero</h4>
+                <h4 className="text-lg font-semibold text-teal-800 mb-3">Usuario Funcional</h4>
                 <p className="text-gray-700">
                   Se registrará un usuario con permisos financieros.
                   <br />
@@ -802,7 +802,7 @@ export default function InsertUser({ forceNivel }: InsertUserProps = {}) {
 
             {isSecretario && (
               <div className="bg-purple-50 border border-purple-200 rounded-xl p-6 max-w-4xl mx-auto text-center">
-                <h4 className="text-lg font-semibold text-purple-800 mb-3">Usuario Administrativo</h4>
+                <h4 className="text-lg font-semibold text-purple-800 mb-3">Usuario Secretario</h4>
                 <p className="text-gray-700">
                   Se registrará un usuario con permisos administrativos.
                   <br />
