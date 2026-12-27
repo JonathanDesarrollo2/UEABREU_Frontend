@@ -16,7 +16,12 @@ import {
 } from './utils/balanceUtils';
 import { getStoredRateAPI, type BCVRateResponse } from '../../apis/bank';
 import { getRateByDateAPI } from '../../apis/exchangeRate';
-import { getStudentPendingItems, movePaymentBetweenStudents, reallocatePaymentToItem } from '../../apis/balance';
+import {
+  getStudentPendingItems,
+  getRepresentativePendingItems,
+  movePaymentBetweenStudents,
+  reallocatePaymentToItem
+} from '../../apis/balance';
 
 export interface Representative {
   id: string;
@@ -42,10 +47,26 @@ export default function ManualBalance() {
   const navigate = useNavigate();
   const [transactionType, setTransactionType] = useState<'deposit' | 'withdrawal'>('deposit');
   const [bcvRate, setBcvRate] = useState<BCVRateResponse | null>(null);
-  // Tasa registrada para la fecha del pago seleccionada (null si no existe)
   const [selectedDateRate, setSelectedDateRate] = useState<number | null>(null);
   const [rateNotFound, setRateNotFound] = useState(false);
   const [loadingDateRate, setLoadingDateRate] = useState(false);
+
+  // Estados de ítems y modal (declarados antes de useBalanceTransaction)
+  const [pendingItems, setPendingItems] = useState<any[]>([]);
+  const [itemAllocationAmounts, setItemAllocationAmounts] = useState<Record<string, number>>({});
+  const [studentItemsMap, setStudentItemsMap] = useState<Record<string, any[]>>({});
+  const [expandedStudentItems, setExpandedStudentItems] = useState<Record<string, boolean>>({});
+  const [itemsRefreshTick, setItemsRefreshTick] = useState(0);
+
+  const [showMoveModal, setShowMoveModal] = useState(false);
+  const [moveTargetStudentId, setMoveTargetStudentId] = useState<string>('');
+  const [moveAmountBs, setMoveAmountBs] = useState<number>(0);
+  const [movingPayment, setMovingPayment] = useState(false);
+  const [moveItems, setMoveItems] = useState<any[]>([]);
+  const [moveSourceAmounts, setMoveSourceAmounts] = useState<Record<string, number>>({});
+  const [itemReallocateSource, setItemReallocateSource] = useState<string>('');
+  const [itemReallocateTarget, setItemReallocateTarget] = useState<string>('');
+  const [itemReallocateAmount, setItemReallocateAmount] = useState<number>(0);
 
   const {
     searchTerm,
@@ -73,12 +94,13 @@ export default function ManualBalance() {
     setFormData,
     handleSubmit,
     updateTransactionType,
-    } = useBalanceTransaction(
+  } = useBalanceTransaction(
     selectedRep,
     transactionType,
     async () => {
       setItemAllocationAmounts({});
       setPendingItems([]);
+      setItemsRefreshTick(t => t + 1);
       if (selectedRep) {
         const updatedRep = await loadRepresentativeDetails(selectedRep.id);
         if (updatedRep) {
@@ -89,25 +111,20 @@ export default function ManualBalance() {
     }
   );
 
-  const [showMoveModal, setShowMoveModal] = useState(false);
-  const [moveTargetStudentId, setMoveTargetStudentId] = useState<string>('');
-  const [moveAmountBs, setMoveAmountBs] = useState<number>(0);
-  const [movingPayment, setMovingPayment] = useState(false);
-  const [pendingItems, setPendingItems] = useState<any[]>([]);
-  const [moveItems, setMoveItems] = useState<any[]>([]);
-  const [moveSourceAmounts, setMoveSourceAmounts] = useState<Record<string, number>>({});
-  const [itemAllocationAmounts, setItemAllocationAmounts] = useState<Record<string, number>>({});
-  const [itemReallocateSource, setItemReallocateSource] = useState<string>('');
-  const [itemReallocateTarget, setItemReallocateTarget] = useState<string>('');
-  const [itemReallocateAmount, setItemReallocateAmount] = useState<number>(0);
+  // Autoseleccionar si el representante tiene 1 solo estudiante
+  useEffect(() => {
+    const studentOptions = selectedRep?.students || [];
+    if (selectedRep && studentOptions.length === 1 && !formData.studentId) {
+      setFormData(prev => ({ ...prev, studentId: studentOptions[0].id }));
+    }
+  }, [selectedRep, formData.studentId, setFormData]);
 
+  // Cargar ítems del estudiante seleccionado en el formulario de depósito
   useEffect(() => {
     let cancelled = false;
     setPendingItems([]);
     setItemAllocationAmounts({});
-    if (!formData.studentId) {
-      return;
-    }
+    if (!formData.studentId) return;
     getStudentPendingItems(formData.studentId)
       .then((response) => {
         if (cancelled) return;
@@ -119,8 +136,33 @@ export default function ManualBalance() {
       })
       .catch(() => { if (!cancelled) setPendingItems([]); });
     return () => { cancelled = true; };
-  }, [formData.studentId]);
+  }, [formData.studentId, itemsRefreshTick]);
 
+  // Cargar ítems de TODOS los estudiantes del representante (para mostrar Mensualidad y desglose)
+  useEffect(() => {
+    if (!selectedRep) {
+      setStudentItemsMap({});
+      return;
+    }
+    let cancelled = false;
+    getRepresentativePendingItems(selectedRep.id)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.result && res.content?.students) {
+          const map: Record<string, any[]> = {};
+          res.content.students.forEach((st: any) => {
+            map[st.studentId] = st.items || [];
+          });
+          setStudentItemsMap(map);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStudentItemsMap({});
+      });
+    return () => { cancelled = true; };
+  }, [selectedRep, itemsRefreshTick]);
+
+  // Sincronizar itemAllocations con el formulario
   useEffect(() => {
     if (transactionType !== 'deposit') {
       setFormData(prev => ({ ...prev, itemAllocations: undefined }));
@@ -135,10 +177,11 @@ export default function ManualBalance() {
     const total = itemAllocations.reduce((sum, item) => sum + item.amountUSD, 0);
     setFormData(prev => ({
       ...prev,
-      itemAllocations,
+      itemAllocations: itemAllocations.length > 0 ? itemAllocations : undefined,
       ...(total > 0 && selectedDateRate ? { amount: Math.round(total * selectedDateRate * 100) / 100 } : {}),
     }));
   }, [pendingItems, itemAllocationAmounts, selectedDateRate, setFormData, transactionType]);
+
   useEffect(() => {
     const fetchRate = async () => {
       try {
@@ -151,7 +194,6 @@ export default function ManualBalance() {
     fetchRate();
   }, []);
 
-  // Al cambiar la fecha del pago, consulta la tasa registrada para esa fecha valor
   useEffect(() => {
     const paymentDate = formData.paymentDate;
     if (!paymentDate) {
@@ -192,7 +234,7 @@ export default function ManualBalance() {
     return usd * bcvRate.PriceRateBCV;
   };
 
-    const handleTransactionTypeChange = (newType: 'deposit' | 'withdrawal') => {
+  const handleTransactionTypeChange = (newType: 'deposit' | 'withdrawal') => {
     setTransactionType(newType);
     updateTransactionType(newType);
     setItemAllocationAmounts({});
@@ -204,12 +246,16 @@ export default function ManualBalance() {
     setSearchTerm('');
     setSearchResults([]);
     setShowHistory(false);
+    setStudentItemsMap({});
+    setPendingItems([]);
+    setItemAllocationAmounts({});
     setFormData(prev => ({
       ...prev,
       amount: 0,
       description: transactionType === 'deposit' ? 'Depósito manual' : 'Retiro manual',
       reference: '',
       studentId: undefined,
+      itemAllocations: undefined,
     }));
     setSelectedTransactionId(null);
   };
@@ -217,9 +263,11 @@ export default function ManualBalance() {
   const studentOptions = selectedRep?.students || [];
   const hasMultipleStudents = studentOptions.length > 1;
 
-  if (selectedRep && studentOptions.length === 1 && !formData.studentId) {
-    setFormData(prev => ({ ...prev, studentId: studentOptions[0].id }));
-  }
+  // Resolver ID de estudiante para una transacción (aunque no venga transaction.studentId)
+  const resolveTxStudentId = (tx: any): string | null => {
+    if (!tx) return null;
+    return tx.studentId || tx.student?.id || (studentOptions.length === 1 ? studentOptions[0].id : null);
+  };
 
   const calculateNewBalanceBs = () => {
     if (!selectedRep) return 0;
@@ -232,6 +280,7 @@ export default function ManualBalance() {
 
   const openMoveModal = (transaction: any) => {
     if (!selectedRep || !transaction || transaction.type !== 'deposit' || transaction.status !== 'completed') return;
+    const txStudentId = resolveTxStudentId(transaction);
     setSelectedTransactionId(transaction.id);
     setMoveTargetStudentId('');
     setMoveAmountBs(transaction.amount || 0);
@@ -240,11 +289,13 @@ export default function ManualBalance() {
     setItemReallocateAmount(0);
     setMoveItems([]);
     setMoveSourceAmounts({});
-    if (transaction.studentId) {
-      getStudentPendingItems(transaction.studentId)
+    if (txStudentId) {
+      getStudentPendingItems(txStudentId)
         .then((response) => {
           if (response.result && !response.content?.requiresMigration) {
             setMoveItems(response.content.items || []);
+          } else {
+            setMoveItems([]);
           }
         })
         .catch(() => toast.error('No se pudieron cargar los ítems del estudiante'));
@@ -264,8 +315,11 @@ export default function ManualBalance() {
     setMoveSourceAmounts({});
   };
 
-    const handleMovePayment = async () => {
-    if (itemReallocateTarget && selectedTransaction?.studentId) {
+  const handleMovePayment = async () => {
+    const txStudentId = resolveTxStudentId(selectedTransaction);
+
+    // Modo 1: Reasignar entre ítems del mismo estudiante
+    if (itemReallocateTarget && txStudentId) {
       if (!itemReallocateSource || !itemReallocateAmount || itemReallocateAmount <= 0) {
         toast.error('Selecciona el ítem de origen e ingresa un monto válido');
         return;
@@ -273,17 +327,21 @@ export default function ManualBalance() {
       setMovingPayment(true);
       try {
         const res = await reallocatePaymentToItem({
-          studentId: selectedTransaction.studentId,
+          studentId: txStudentId,
           sourceItemId: itemReallocateSource,
           targetFeeItemId: itemReallocateTarget,
           amountUSD: itemReallocateAmount,
-          depositTransactionId: selectedTransaction.id,
           description: 'Reasignación administrativa entre ítems',
         });
         if (res.result) {
           toast.success('Pago reasignado correctamente');
           closeMoveModal();
-          if (selectedRep) loadTransactionHistory(selectedRep.id);
+          setItemsRefreshTick(t => t + 1);
+          if (selectedRep) {
+            const updatedRep = await loadRepresentativeDetails(selectedRep.id);
+            if (updatedRep) setSelectedRep(updatedRep);
+            loadTransactionHistory(selectedRep.id);
+          }
         } else {
           toast.error(res.error?.[0] || 'Error al reasignar el pago');
         }
@@ -294,6 +352,8 @@ export default function ManualBalance() {
       }
       return;
     }
+
+    // Modo 2: Mover entre estudiantes (hijos)
     if (!selectedTransactionId || !moveTargetStudentId) {
       toast.error('Selecciona el estudiante destino');
       return;
@@ -314,7 +374,7 @@ export default function ManualBalance() {
         .map(item => ({ feeItemId: item.id, amountUSD: Number(moveSourceAmounts[item.id]) }));
       if (moveItems.length > 0) {
         const selectedUSD = Math.round(sourceAllocations.reduce((sum, item) => sum + item.amountUSD, 0) * 100) / 100;
-        const movedUSD = Math.round((moveAmountBs / Number(selectedTransaction?.bcvRate)) * 100) / 100;
+        const movedUSD = Math.round((moveAmountBs / Number(selectedTransaction?.bcvRate || 1)) * 100) / 100;
         if (!sourceAllocations.length || selectedUSD !== movedUSD) {
           toast.error(`Selecciona ítems de origen por un total de ${formatUsd(movedUSD)}`);
           return;
@@ -329,6 +389,7 @@ export default function ManualBalance() {
       if (res.result) {
         toast.success(res.content?.message || 'Pago movido exitosamente');
         closeMoveModal();
+        setItemsRefreshTick(t => t + 1);
         if (selectedRep) {
           const updatedRep = await loadRepresentativeDetails(selectedRep.id);
           if (updatedRep) setSelectedRep(updatedRep);
@@ -344,7 +405,6 @@ export default function ManualBalance() {
     }
   };
 
-  // Render de la info del movimiento (de quién a quién)
   const renderMoveInfo = (transaction: any) => {
     const meta = transaction.metadata;
     if (!meta) return null;
@@ -404,7 +464,6 @@ export default function ManualBalance() {
     return null;
   };
 
-  // Render del "Hecho por"
   const renderCreator = (transaction: any) => {
     const c = transaction.creator;
     if (!c) {
@@ -551,18 +610,55 @@ export default function ManualBalance() {
                     <div className="mb-4">
                       <h4 className="font-semibold text-gray-700 mb-2">Estudiantes ({studentOptions.length})</h4>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {studentOptions.map((student) => (
-                          <div key={student.id} className="bg-white p-3 rounded-lg border border-gray-200">
-                            <div className="flex justify-between items-center">
-                              <span className="font-medium text-gray-800 truncate mr-2">{student.fullName}</span>
-                              <span className={`px-2 py-1 rounded text-xs ${student.status === 'regular' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{student.status}</span>
+                        {studentOptions.map((student) => {
+                          const items = studentItemsMap[student.id] || [];
+                          const mensualidadItem = items.find((i: any) => i.category === 'MENSUALIDAD');
+                          const pendingCount = items.filter((i: any) => Number(i.remainingUSD) > 0).length;
+                          const isExpanded = !!expandedStudentItems[student.id];
+                          return (
+                            <div key={student.id} className="bg-white p-3 rounded-lg border border-gray-200">
+                              <div className="flex justify-between items-center">
+                                <span className="font-medium text-gray-800 truncate mr-2">{student.fullName}</span>
+                                <span className={`px-2 py-1 rounded text-xs ${student.status === 'regular' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{student.status}</span>
+                              </div>
+                              <div className="text-sm text-gray-600 mt-1">
+                                Balance: <span className={getBalanceColor(student.balance || 0)}>{formatBs(usdToBs(student.balance || 0))}</span>
+                                <span className="text-base font-bold text-green-600 ml-1"> ≈ {formatUsd(student.balance || 0)}</span>
+                              </div>
+                              {items.length > 0 && (
+                                <div className="mt-2 pt-2 border-t border-gray-100 text-xs space-y-1">
+                                  {mensualidadItem && (
+                                    <div className="flex justify-between">
+                                      <span className="text-gray-500">Mensualidad:</span>
+                                      <span className={Number(mensualidadItem.remainingUSD) < 0 ? 'text-green-700 font-bold' : 'text-red-600 font-semibold'}>
+                                        {Number(mensualidadItem.remainingUSD) < 0
+                                          ? `A favor ${formatUsd(Math.abs(Number(mensualidadItem.remainingUSD)))}`
+                                          : `Debe ${formatUsd(Number(mensualidadItem.remainingUSD))}`}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {isExpanded && items.map((item: any) => (
+                                    <div key={item.id} className="flex justify-between text-gray-600">
+                                      <span className="truncate pr-2">{item.description}</span>
+                                      <span className={Number(item.remainingUSD) < 0 ? 'text-green-700 font-semibold' : Number(item.remainingUSD) > 0 ? 'text-red-600 font-semibold' : 'text-gray-500'}>
+                                        {Number(item.remainingUSD) < 0
+                                          ? `+${formatUsd(Math.abs(Number(item.remainingUSD)))}`
+                                          : formatUsd(Number(item.remainingUSD))}
+                                      </span>
+                                    </div>
+                                  ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedStudentItems(prev => ({ ...prev, [student.id]: !prev[student.id] }))}
+                                    className="text-indigo-600 hover:text-indigo-800 font-semibold text-[11px] mt-1"
+                                  >
+                                    {isExpanded ? 'Ocultar conceptos' : `Ver conceptos (${pendingCount} pendientes)`}
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                            <div className="text-sm text-gray-600 mt-1">
-                              Balance: <span className={getBalanceColor(student.balance || 0)}>{formatBs(usdToBs(student.balance || 0))}</span>
-                              <span className="text-base font-bold text-green-600 ml-1"> ≈ {formatUsd(student.balance || 0)}</span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -577,54 +673,57 @@ export default function ManualBalance() {
                 <div className="mt-6">
                   <h4 className="font-semibold text-gray-700 mb-3">Transacciones Recientes ({transactions.length})</h4>
                   <div className="space-y-3">
-                    {transactions.map((transaction) => (
-                      <div key={transaction.id} className="bg-gray-50 p-4 rounded-lg border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center space-x-2 flex-wrap gap-1">
-                            <span className={`px-2 py-1 rounded text-xs font-bold ${transaction.type === 'deposit' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                              {transaction.type === 'deposit' ? 'DEPÓSITO' : 'RETIRO'}
-                            </span>
-                            <span className="text-sm text-gray-600">
-                              {transaction.createdAt ? new Date(transaction.createdAt).toLocaleDateString('es-VE') : 'N/A'}
-                            </span>
-                            {transaction.status && (
-                              <span className={`text-xs px-2 py-1 rounded ${transaction.status === 'completed' ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                                {transaction.status === 'completed' ? 'Completado' : transaction.status}
+                    {transactions.map((transaction) => {
+                      const txStudentId = resolveTxStudentId(transaction);
+                      const canMove = !!txStudentId && transaction.type === 'deposit' && transaction.status === 'completed';
+                      return (
+                        <div key={transaction.id} className="bg-gray-50 p-4 rounded-lg border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center space-x-2 flex-wrap gap-1">
+                              <span className={`px-2 py-1 rounded text-xs font-bold ${transaction.type === 'deposit' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                                {transaction.type === 'deposit' ? 'DEPÓSITO' : 'RETIRO'}
                               </span>
-                            )}
-                            {renderCreator(transaction)}
-                          </div>
-                          <p className="text-gray-800 mt-1">{transaction.description || 'Sin descripción'}</p>
-                          {transaction.reference && <p className="text-xs text-gray-500 mt-1">Ref: {transaction.reference}</p>}
-
-                          {/* ⭐ Información del movimiento: de quién a quién */}
-                          {renderMoveInfo(transaction)}
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className={`text-lg font-bold ${transaction.type === 'deposit' ? 'text-green-600' : 'text-red-600'}`}>
-                            {transaction.type === 'deposit' ? '+' : '-'}{formatBs(transaction.amount || 0)}
-                          </div>
-                          <div className="text-sm text-gray-600 capitalize">{mapPaymentMethodToDisplay(transaction.paymentMethod || 'cash')}</div>
-                          {transaction.amountUSD !== undefined && (
-                            <div className="text-base font-bold text-green-600">≈ {formatUsd(transaction.amountUSD)}</div>
-                          )}
-                          {transaction.student && (
-                            <div className="text-xs text-gray-500 mt-1 inline-flex items-center gap-1">
-                              <FaUser className="text-[10px]" />
-                              {transaction.student.fullName}
+                              <span className="text-sm text-gray-600">
+                                {transaction.createdAt ? new Date(transaction.createdAt).toLocaleDateString('es-VE') : 'N/A'}
+                              </span>
+                              {transaction.status && (
+                                <span className={`text-xs px-2 py-1 rounded ${transaction.status === 'completed' ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800'}`}>
+                                  {transaction.status === 'completed' ? 'Completado' : transaction.status}
+                                </span>
+                              )}
+                              {renderCreator(transaction)}
                             </div>
-                          )}
-                          {transaction.studentId && transaction.type === 'deposit' && transaction.status === 'completed' && (
-                            <button
-                              onClick={() => openMoveModal(transaction)}
-                              className="mt-2 px-3 py-1 bg-indigo-100 text-indigo-700 rounded hover:bg-indigo-200 text-xs"
-                            >
-                              Mover
-                            </button>
-                          )}
+                            <p className="text-gray-800 mt-1">{transaction.description || 'Sin descripción'}</p>
+                            {transaction.reference && <p className="text-xs text-gray-500 mt-1">Ref: {transaction.reference}</p>}
+
+                            {renderMoveInfo(transaction)}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className={`text-lg font-bold ${transaction.type === 'deposit' ? 'text-green-600' : 'text-red-600'}`}>
+                              {transaction.type === 'deposit' ? '+' : '-'}{formatBs(transaction.amount || 0)}
+                            </div>
+                            <div className="text-sm text-gray-600 capitalize">{mapPaymentMethodToDisplay(transaction.paymentMethod || 'cash')}</div>
+                            {transaction.amountUSD !== undefined && (
+                              <div className="text-base font-bold text-green-600">≈ {formatUsd(transaction.amountUSD)}</div>
+                            )}
+                            {transaction.student && (
+                              <div className="text-xs text-gray-500 mt-1 inline-flex items-center gap-1">
+                                <FaUser className="text-[10px]" />
+                                {transaction.student.fullName}
+                              </div>
+                            )}
+                            {canMove && (
+                              <button
+                                onClick={() => openMoveModal(transaction)}
+                                className="mt-2 px-3 py-1 bg-indigo-100 text-indigo-700 rounded hover:bg-indigo-200 text-xs font-semibold"
+                              >
+                                Mover
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -649,7 +748,7 @@ export default function ManualBalance() {
                 {selectedRep && studentOptions.length > 1 && (
                   <div className="mb-6">
                     <label className="block text-sm font-semibold text-gray-700 mb-2">Estudiante *</label>
-                    <select value={formData.studentId || ''} onChange={(e) => setFormData({...formData, studentId: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" required>
+                    <select value={formData.studentId || ''} onChange={(e) => setFormData({ ...formData, studentId: e.target.value })} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" required>
                       <option value="">Seleccione un estudiante</option>
                       {studentOptions.map(student => (
                         <option key={student.id} value={student.id}>{student.fullName} (Balance: {formatBs(usdToBs(student.balance || 0))})</option>
@@ -718,10 +817,12 @@ export default function ManualBalance() {
 
                 <div className="mb-6">
                   <div className="grid grid-cols-2 gap-4">
-                    <div><label className="block text-sm font-semibold text-gray-700 mb-2">Fecha del pago *</label><input type="date" value={formData.paymentDate} onChange={(e) => setFormData({...formData, paymentDate: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" required /></div>
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">Fecha del pago *</label>
+                      <input type="date" value={formData.paymentDate} onChange={(e) => setFormData({ ...formData, paymentDate: e.target.value })} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" required />
+                    </div>
                   </div>
 
-                  {/* Tasa registrada para la fecha del pago (la del encabezado es la actual, informativa) */}
                   {formData.paymentDate && loadingDateRate && (
                     <div className="mt-2 bg-blue-50 border border-blue-200 rounded-lg px-4 py-2 text-sm text-blue-800 flex items-center gap-2">
                       <FaExchangeAlt />
@@ -755,18 +856,18 @@ export default function ManualBalance() {
                   <label className="block text-sm font-semibold text-gray-700 mb-2">Monto (Bs) *</label>
                   <div className="relative">
                     <div className="absolute left-3 top-1/2 transform -translate-y-1/2"><FaMoneyBillWave className="text-gray-400" /></div>
-                    <input type="number" step="0.01" min="0.01" value={formData.amount || ''} onChange={(e) => setFormData({...formData, amount: parseFloat(e.target.value) || 0})} className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" placeholder="0.00" required />
+                    <input type="number" step="0.01" min="0.01" value={formData.amount || ''} onChange={(e) => setFormData({ ...formData, amount: parseFloat(e.target.value) || 0 })} className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" placeholder="0.00" required />
                   </div>
                 </div>
 
                 <div className="mb-6">
                   <label className="block text-sm font-semibold text-gray-700 mb-2">Descripción *</label>
-                  <textarea value={formData.description} onChange={(e) => setFormData({...formData, description: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" rows={3} required />
+                  <textarea value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" rows={3} required />
                 </div>
 
                 <div className="mb-6">
                   <label className="block text-sm font-semibold text-gray-700 mb-2">Método de Pago *</label>
-                  <select value={formData.paymentMethod} onChange={(e) => setFormData({...formData, paymentMethod: e.target.value as any})} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg">
+                  <select value={formData.paymentMethod} onChange={(e) => setFormData({ ...formData, paymentMethod: e.target.value as any })} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg">
                     <option value="cash">Efectivo</option>
                     <option value="bank_transfer">Transferencia Bancaria</option>
                     <option value="pago_movil">Pago Móvil</option>
@@ -778,9 +879,7 @@ export default function ManualBalance() {
                 </div>
 
                 <div className="mb-6">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Referencia *
-                  </label>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Referencia *</label>
                   <input
                     type="text"
                     value={formData.reference || ''}
@@ -826,22 +925,22 @@ export default function ManualBalance() {
                 )}
 
                 <button
-                    type="submit"
-                    disabled={
-                      loading ||
-                      !selectedRep ||
-                      formData.amount <= 0 ||
-                      (transactionType === 'withdrawal' && formData.amount > usdToBs(selectedRep?.balance || 0)) ||
-                      (hasMultipleStudents && !formData.studentId) ||
-                      loadingDateRate ||
-                      !selectedDateRate ||
-                      !formData.reference ||
-                      formData.reference.trim() === ''
-                    }
-                    className={`w-full py-3 rounded-xl font-semibold transition-all ${transactionType === 'deposit' ? 'bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800' : 'bg-gradient-to-r from-red-600 to-red-700 hover:from-red-700 hover:to-red-800'} disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-md`}
-                  >
-                    {loading ? <div className="flex items-center justify-center space-x-2"><div className="animate-spin rounded-full h-5 w-5 border-2 border-white border-t-transparent"></div><span>Procesando...</span></div> : (transactionType === 'deposit' ? 'Registrar Depósito' : 'Registrar Retiro')}
-                  </button>
+                  type="submit"
+                  disabled={
+                    loading ||
+                    !selectedRep ||
+                    formData.amount <= 0 ||
+                    (transactionType === 'withdrawal' && formData.amount > usdToBs(selectedRep?.balance || 0)) ||
+                    (hasMultipleStudents && !formData.studentId) ||
+                    loadingDateRate ||
+                    !selectedDateRate ||
+                    !formData.reference ||
+                    formData.reference.trim() === ''
+                  }
+                  className={`w-full py-3 rounded-xl font-semibold transition-all ${transactionType === 'deposit' ? 'bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800' : 'bg-gradient-to-r from-red-600 to-red-700 hover:from-red-700 hover:to-red-800'} disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-md`}
+                >
+                  {loading ? <div className="flex items-center justify-center space-x-2"><div className="animate-spin rounded-full h-5 w-5 border-2 border-white border-t-transparent"></div><span>Procesando...</span></div> : (transactionType === 'deposit' ? 'Registrar Depósito' : 'Registrar Retiro')}
+                </button>
               </form>
             </div>
           </div>
@@ -851,11 +950,11 @@ export default function ManualBalance() {
       {/* Modal para mover pago */}
       {showMoveModal && selectedRep && selectedTransaction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-gray-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-gray-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
                 <FaExchangeAlt className="text-indigo-600" />
-                Mover Pago
+                Mover / Reasignar Pago
               </h3>
               <button
                 onClick={closeMoveModal}
@@ -866,7 +965,7 @@ export default function ManualBalance() {
               </button>
             </div>
             <p className="text-sm text-gray-600 mb-4">
-              Puedes mover todo o parte del pago. El monto se manejará con la tasa histórica del pago original.
+              Puedes reasignar el pago entre conceptos del mismo estudiante (sin cambiar el saldo global) o moverlo a otro estudiante.
             </p>
 
             <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 text-sm">
@@ -878,10 +977,12 @@ export default function ManualBalance() {
                 <span className="text-gray-600">Tasa original:</span>
                 <span className="text-gray-700">{selectedTransaction.bcvRate ? selectedTransaction.bcvRate.toFixed(4) : '—'} Bs/USD</span>
               </div>
-              {selectedTransaction.student && (
+              {(selectedTransaction.student || studentOptions.length === 1) && (
                 <div className="flex justify-between mt-1">
-                  <span className="text-gray-600">Desde estudiante:</span>
-                  <span className="font-semibold text-gray-800">{selectedTransaction.student.fullName}</span>
+                  <span className="text-gray-600">Estudiante:</span>
+                  <span className="font-semibold text-gray-800">
+                    {selectedTransaction.student?.fullName || studentOptions[0]?.fullName || '—'}
+                  </span>
                 </div>
               )}
             </div>
@@ -896,7 +997,7 @@ export default function ManualBalance() {
                   onChange={(e) => setItemReallocateTarget(e.target.value)}
                   className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
                 >
-                  <option value="">Mover entre estudiantes (modo actual)</option>
+                  <option value="">Mover a otro estudiante (hijo)</option>
                   {moveItems
                     .filter(item => Number(item.remainingUSD) > 0)
                     .map(item => (
@@ -912,7 +1013,7 @@ export default function ManualBalance() {
                       onChange={(e) => setItemReallocateSource(e.target.value)}
                       className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
                     >
-                      <option value="">Selecciona el ítem de origen</option>
+                      <option value="">Selecciona el ítem de origen (con saldo pagado)</option>
                       {moveItems.filter(item => item.id !== itemReallocateTarget && Number(item.paidUSD) > 0).map(item => (
                         <option key={item.id} value={item.id}>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</option>
                       ))}
@@ -934,68 +1035,72 @@ export default function ManualBalance() {
               </div>
             )}
 
-            {!itemReallocateTarget && moveItems.length > 0 && (
-              <div className="mb-4 border border-indigo-200 rounded-lg p-3">
-                <p className="text-sm font-semibold text-indigo-800 mb-2">Ítems de origen del monto a mover</p>
-                {moveItems.filter(item => Number(item.paidUSD) > 0).map(item => (
-                  <label key={item.id} className="flex items-center justify-between gap-2 text-sm mb-2">
-                    <span>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</span>
-                    <input
-                      type="number" min="0" max={Number(item.paidUSD)} step="0.01"
-                      value={moveSourceAmounts[item.id] || ''}
-                      onChange={event => setMoveSourceAmounts(prev => ({ ...prev, [item.id]: Number(event.target.value) || 0 }))}
-                      className="w-24 px-2 py-1 border border-gray-300 rounded-lg"
-                      placeholder="USD"
-                    />
-                  </label>
-                ))}
-              </div>
+            {!itemReallocateTarget && (
+              <>
+                {moveItems.length > 0 && (
+                  <div className="mb-4 border border-indigo-200 rounded-lg p-3">
+                    <p className="text-sm font-semibold text-indigo-800 mb-2">Ítems de origen del monto a mover</p>
+                    {moveItems.filter(item => Number(item.paidUSD) > 0).map(item => (
+                      <label key={item.id} className="flex items-center justify-between gap-2 text-sm mb-2">
+                        <span>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</span>
+                        <input
+                          type="number" min="0" max={Number(item.paidUSD)} step="0.01"
+                          value={moveSourceAmounts[item.id] || ''}
+                          onChange={event => setMoveSourceAmounts(prev => ({ ...prev, [item.id]: Number(event.target.value) || 0 }))}
+                          className="w-24 px-2 py-1 border border-gray-300 rounded-lg"
+                          placeholder="USD"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mb-4">
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Estudiante destino</label>
+                  <select
+                    value={moveTargetStudentId}
+                    onChange={(e) => setMoveTargetStudentId(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">Seleccionar...</option>
+                    {studentOptions
+                      .filter(s => s.id !== resolveTxStudentId(selectedTransaction))
+                      .map(student => (
+                        <option key={student.id} value={student.id}>{student.fullName}</option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="mb-5">
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Monto a mover (Bs)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    max={selectedTransaction.amount || 0}
+                    value={moveAmountBs || ''}
+                    onChange={(e) => setMoveAmountBs(parseFloat(e.target.value) || 0)}
+                    className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    placeholder="0.00"
+                  />
+                  {moveAmountBs > 0 && moveAmountBs < (selectedTransaction.amount || 0) && (
+                    <p className="text-xs text-gray-500 mt-1">
+                      Quedarán {formatBs((selectedTransaction.amount || 0) - moveAmountBs)} en el estudiante origen.
+                    </p>
+                  )}
+                  {moveAmountBs === (selectedTransaction.amount || 0) && (
+                    <p className="text-xs text-amber-600 mt-1">
+                      Se moverá el pago completo. La transacción original quedará como revertida.
+                    </p>
+                  )}
+                  {moveAmountBs > (selectedTransaction.amount || 0) && (
+                    <p className="text-xs text-red-600 mt-1">
+                      El monto no puede superar el original ({formatBs(selectedTransaction.amount || 0)}).
+                    </p>
+                  )}
+                </div>
+              </>
             )}
-
-            <div className="mb-4">
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Estudiante destino</label>
-              <select
-                value={moveTargetStudentId}
-                onChange={(e) => setMoveTargetStudentId(e.target.value)}
-                className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="">Seleccionar...</option>
-                {studentOptions
-                  .filter(s => s.id !== selectedTransaction.studentId)
-                  .map(student => (
-                    <option key={student.id} value={student.id}>{student.fullName}</option>
-                  ))}
-              </select>
-            </div>
-
-            <div className="mb-5">
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Monto a mover (Bs)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                max={selectedTransaction.amount || 0}
-                value={moveAmountBs || ''}
-                onChange={(e) => setMoveAmountBs(parseFloat(e.target.value) || 0)}
-                className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                placeholder="0.00"
-              />
-              {moveAmountBs > 0 && moveAmountBs < (selectedTransaction.amount || 0) && (
-                <p className="text-xs text-gray-500 mt-1">
-                  Quedarán {formatBs((selectedTransaction.amount || 0) - moveAmountBs)} en el estudiante origen.
-                </p>
-              )}
-              {moveAmountBs === (selectedTransaction.amount || 0) && (
-                <p className="text-xs text-amber-600 mt-1">
-                  Se moverá el pago completo. La transacción original quedará como revertida.
-                </p>
-              )}
-              {moveAmountBs > (selectedTransaction.amount || 0) && (
-                <p className="text-xs text-red-600 mt-1">
-                  El monto no puede superar el original ({formatBs(selectedTransaction.amount || 0)}).
-                </p>
-              )}
-            </div>
 
             <div className="flex justify-end space-x-3">
               <button
@@ -1004,7 +1109,7 @@ export default function ManualBalance() {
               >
                 Cancelar
               </button>
-                            <button
+              <button
                 onClick={handleMovePayment}
                 disabled={
                   movingPayment ||
@@ -1020,7 +1125,7 @@ export default function ManualBalance() {
                     Moviendo...
                   </>
                 ) : (
-                  'Mover Pago'
+                  'Confirmar'
                 )}
               </button>
             </div>
