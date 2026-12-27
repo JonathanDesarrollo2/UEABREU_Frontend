@@ -16,7 +16,7 @@ import {
 } from './utils/balanceUtils';
 import { getStoredRateAPI, type BCVRateResponse } from '../../apis/bank';
 import { getRateByDateAPI } from '../../apis/exchangeRate';
-import { movePaymentBetweenStudents } from '../../apis/balance';
+import { getStudentPendingItems, movePaymentBetweenStudents, reallocatePaymentToItem } from '../../apis/balance';
 
 export interface Representative {
   id: string;
@@ -91,6 +91,37 @@ export default function ManualBalance() {
   const [moveTargetStudentId, setMoveTargetStudentId] = useState<string>('');
   const [moveAmountBs, setMoveAmountBs] = useState<number>(0);
   const [movingPayment, setMovingPayment] = useState(false);
+  const [pendingItems, setPendingItems] = useState<any[]>([]);
+  const [itemAllocationAmounts, setItemAllocationAmounts] = useState<Record<string, number>>({});
+  const [itemReallocateTarget, setItemReallocateTarget] = useState<string>('');
+  const [itemReallocateAmount, setItemReallocateAmount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!formData.studentId) {
+      setPendingItems([]);
+      setItemAllocationAmounts({});
+      return;
+    }
+    getStudentPendingItems(formData.studentId)
+      .then((response) => {
+        if (response.result && !response.content?.requiresMigration) {
+          setPendingItems(response.content.items || []);
+        } else {
+          setPendingItems([]);
+        }
+      })
+      .catch(() => setPendingItems([]));
+  }, [formData.studentId]);
+
+  useEffect(() => {
+    const itemAllocations = pendingItems
+      .filter(item => Number(itemAllocationAmounts[item.id] || 0) > 0)
+      .map(item => ({
+        feeItemId: item.id,
+        amountUSD: Number(itemAllocationAmounts[item.id]),
+      }));
+    setFormData(prev => ({ ...prev, itemAllocations }));
+  }, [pendingItems, itemAllocationAmounts, setFormData]);
 
   useEffect(() => {
     const fetchRate = async () => {
@@ -190,6 +221,17 @@ export default function ManualBalance() {
     setSelectedTransactionId(transaction.id);
     setMoveTargetStudentId('');
     setMoveAmountBs(transaction.amount || 0);
+    setItemReallocateTarget('');
+    setItemReallocateAmount(0);
+    if (transaction.studentId) {
+      getStudentPendingItems(transaction.studentId)
+        .then((response) => {
+          if (response.result && !response.content?.requiresMigration) {
+            setPendingItems(response.content.items || []);
+          }
+        })
+        .catch(() => undefined);
+    }
     setShowMoveModal(true);
   };
 
@@ -198,9 +240,39 @@ export default function ManualBalance() {
     setSelectedTransactionId(null);
     setMoveTargetStudentId('');
     setMoveAmountBs(0);
+    setItemReallocateTarget('');
+    setItemReallocateAmount(0);
   };
 
   const handleMovePayment = async () => {
+    if (itemReallocateTarget && selectedTransaction?.studentId) {
+      if (!itemReallocateAmount || itemReallocateAmount <= 0) {
+        toast.error('Ingresa un monto válido para reasignar');
+        return;
+      }
+      setMovingPayment(true);
+      try {
+        const res = await reallocatePaymentToItem({
+          studentId: selectedTransaction.studentId,
+          targetFeeItemId: itemReallocateTarget,
+          amountUSD: itemReallocateAmount,
+          depositTransactionId: selectedTransaction.id,
+          description: 'Reasignación administrativa entre ítems',
+        });
+        if (res.result) {
+          toast.success('Pago reasignado correctamente');
+          closeMoveModal();
+          if (selectedRep) loadTransactionHistory(selectedRep.id);
+        } else {
+          toast.error(res.error?.[0] || 'Error al reasignar el pago');
+        }
+      } catch (error: any) {
+        toast.error(error.response?.data?.error?.[0] || 'Error al reasignar el pago');
+      } finally {
+        setMovingPayment(false);
+      }
+      return;
+    }
     if (!selectedTransactionId || !moveTargetStudentId) {
       toast.error('Selecciona el estudiante destino');
       return;
@@ -549,6 +621,56 @@ export default function ManualBalance() {
                   </div>
                 )}
 
+                {pendingItems.length > 0 && (
+                  <div className="mb-6 bg-indigo-50 border border-indigo-200 rounded-xl p-4">
+                    <h4 className="text-sm font-bold text-indigo-800 mb-3">Asignar pago por concepto</h4>
+                    <div className="space-y-3">
+                      {pendingItems.map(item => {
+                        const remaining = Number(item.remainingUSD || 0);
+                        const assigned = Number(itemAllocationAmounts[item.id] || 0);
+                        return (
+                          <div key={item.id} className="bg-white border border-indigo-100 rounded-lg p-3">
+                            <div className="flex justify-between items-start gap-3">
+                              <div>
+                                <p className="text-sm font-semibold text-gray-800">{item.description}</p>
+                                <p className="text-xs text-gray-500">
+                                  Restante: {formatUsd(remaining)} · Total: {formatUsd(Number(item.amountUSD))}
+                                </p>
+                              </div>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max={Math.max(0, remaining)}
+                                value={assigned || ''}
+                                onChange={(e) => setItemAllocationAmounts(prev => ({
+                                  ...prev,
+                                  [item.id]: parseFloat(e.target.value) || 0,
+                                }))}
+                                className="w-28 px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                                placeholder="USD"
+                              />
+                            </div>
+                            {assigned > remaining && (
+                              <p className="text-xs text-amber-700 mt-2">
+                                El sobrante de {formatUsd(assigned - remaining)} se aplicará a Mensualidad.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {selectedDateRate && (
+                      <p className="text-xs text-indigo-700 mt-3">
+                        Total asignado: {formatUsd(pendingItems.reduce((sum, item) =>
+                          sum + Number(itemAllocationAmounts[item.id] || 0), 0))} ·
+                        {' '}≈ {formatBs(pendingItems.reduce((sum, item) =>
+                          sum + Number(itemAllocationAmounts[item.id] || 0), 0) * selectedDateRate)}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div className="mb-6">
                   <div className="grid grid-cols-2 gap-4">
                     <div><label className="block text-sm font-semibold text-gray-700 mb-2">Fecha del pago *</label><input type="date" value={formData.paymentDate} onChange={(e) => setFormData({...formData, paymentDate: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg" required /></div>
@@ -718,6 +840,44 @@ export default function ManualBalance() {
                 </div>
               )}
             </div>
+
+            {pendingItems.length > 0 && (
+              <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-3">
+                <label className="block text-sm font-semibold text-amber-800 mb-2">
+                  Reasignar dentro del mismo estudiante
+                </label>
+                <select
+                  value={itemReallocateTarget}
+                  onChange={(e) => setItemReallocateTarget(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
+                >
+                  <option value="">Mover entre estudiantes (modo actual)</option>
+                  {pendingItems
+                    .filter(item => item.category !== 'MENSUALIDAD')
+                    .map(item => (
+                      <option key={item.id} value={item.id}>
+                        {item.description} — restante {formatUsd(Number(item.remainingUSD || 0))}
+                      </option>
+                    ))}
+                </select>
+                {itemReallocateTarget && (
+                  <>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={itemReallocateAmount || ''}
+                      onChange={(e) => setItemReallocateAmount(parseFloat(e.target.value) || 0)}
+                      className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm"
+                      placeholder="Monto USD a reasignar"
+                    />
+                    <p className="text-xs text-amber-700 mt-2">
+                      El balance global no cambia. Si esta operación deja la mensualidad con más de $1 pendiente, puede aplicarse un recargo.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
 
             <div className="mb-4">
               <label className="block text-sm font-semibold text-gray-700 mb-2">Estudiante destino</label>

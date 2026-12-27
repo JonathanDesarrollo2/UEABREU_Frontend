@@ -12,6 +12,7 @@ export interface TransactionForm {
   createdBy?: string;
   studentId?: string;
   paymentDate: string;
+  itemAllocations?: Array<{ feeItemId: string; amountUSD: number }>;
 }
 
 export const useBalanceTransaction = (
@@ -79,6 +80,7 @@ export const useBalanceTransaction = (
         createdBy: validCreatedBy,
         studentId: formData.studentId || undefined,
         paymentDate: formData.paymentDate,
+        itemAllocations: formData.itemAllocations,
       };
 
       const response = await api.post(endpoint, transactionData);

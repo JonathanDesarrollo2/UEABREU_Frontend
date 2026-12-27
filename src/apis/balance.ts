@@ -62,6 +62,7 @@ export async function manualDeposit(
     payerPhone?: string;
     // 🆕 distribución multi-estudiante
     distribution?: Array<{ studentId: string; amountUSD: number }>;
+    itemAllocations?: Array<{ feeItemId: string; amountUSD: number }>;
   }
 ) {
   const response = await api.post(`/private/balance/representative/${representativeId}/deposit`, data);
@@ -95,6 +96,28 @@ export async function movePaymentBetweenStudents(
     targetStudentId,
     amountToMove,
   });
+  return response.data;
+}
+
+export async function getStudentPendingItems(studentId: string) {
+  const response = await api.get(`/private/balance/student/${studentId}/pending-items`);
+  return response.data;
+}
+
+export async function getRepresentativePendingItems(representativeId: string) {
+  const response = await api.get(`/private/balance/representative/${representativeId}/pending-items`);
+  return response.data;
+}
+
+export async function reallocatePaymentToItem(data: {
+  studentId: string;
+  sourceItemId?: string;
+  targetFeeItemId: string;
+  amountUSD: number;
+  depositTransactionId?: string;
+  description?: string;
+}) {
+  const response = await api.post('/private/balance/reallocate-payment-to-item', data);
   return response.data;
 }
 

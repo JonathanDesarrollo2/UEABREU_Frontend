@@ -11,6 +11,7 @@ import {
   manualDeposit,
   getRepresentativeTransactions,
   checkReferenceKey,
+  getStudentPendingItems,
 } from '../../apis/balance';
 import {
   FaUniversity,
@@ -131,6 +132,8 @@ export default function PaymentValidation({
 
   // Configuración de pago por estudiante
   const [payConfig, setPayConfig] = useState<Record<string, StudentPayConfig>>({});
+  const [pendingItemsByStudent, setPendingItemsByStudent] = useState<Record<string, any[]>>({});
+  const [itemAllocationAmounts, setItemAllocationAmounts] = useState<Record<string, Record<string, number>>>({});
 
   // Historial
   const [history, setHistory] = useState<any[]>([]);
@@ -197,6 +200,26 @@ export default function PaymentValidation({
     };
     fetchStudents();
   }, [representativeId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchItems = async () => {
+      const next: Record<string, any[]> = {};
+      for (const student of students) {
+        try {
+          const response = await getStudentPendingItems(student.id);
+          if (!cancelled && response.result && !response.content?.requiresMigration) {
+            next[student.id] = response.content.items || [];
+          }
+        } catch {
+          next[student.id] = [];
+        }
+      }
+      if (!cancelled) setPendingItemsByStudent(next);
+    };
+    if (students.length > 0) fetchItems();
+    return () => { cancelled = true; };
+  }, [students]);
 
   // Inicializar config cuando cambian los estudiantes
   useEffect(() => {
@@ -417,6 +440,14 @@ export default function PaymentValidation({
               studentId: sid,
               amountUSD: Number(getAssignedUSD(sid).toFixed(2)),
             }));
+          const itemAllocations = Object.keys(itemAllocationAmounts).flatMap(studentId =>
+            Object.entries(itemAllocationAmounts[studentId] || {})
+              .filter(([, amount]) => Number(amount) > 0)
+              .map(([feeItemId, amount]) => ({
+                feeItemId,
+                amountUSD: Number(amount),
+              }))
+          );
 
           const depositPayload = {
             amount: finalAmountBs,
@@ -428,6 +459,7 @@ export default function PaymentValidation({
             payerId: bankForm.ClientID,
             payerPhone: bankForm.PhoneNumber,
             distribution,
+            itemAllocations: itemAllocations.length > 0 ? itemAllocations : undefined,
           };
 
           const depositRes = await manualDeposit(representativeId, depositPayload);
@@ -927,6 +959,43 @@ export default function PaymentValidation({
 
                             {cfg.selected && (
                               <div className="mt-4 pt-4 border-t border-indigo-100 pl-0 sm:pl-10">
+                                {pendingItemsByStudent[student.id]?.length > 0 && (
+                                  <div className="mb-4 bg-white border border-indigo-100 rounded-lg p-3">
+                                    <p className="text-sm font-bold text-indigo-800 mb-2">Asignar por concepto</p>
+                                    <div className="space-y-2">
+                                      {pendingItemsByStudent[student.id].map((item: any) => {
+                                        const remaining = Number(item.remainingUSD || 0);
+                                        const assigned = Number(itemAllocationAmounts[student.id]?.[item.id] || 0);
+                                        return (
+                                          <div key={item.id} className="flex items-center justify-between gap-3">
+                                            <div className="min-w-0">
+                                              <p className="text-xs sm:text-sm font-semibold text-gray-800 truncate">{item.description}</p>
+                                              <p className="text-[10px] sm:text-xs text-gray-500">
+                                                Restante: {formatUsd(remaining)}
+                                              </p>
+                                            </div>
+                                            <input
+                                              type="number"
+                                              step="0.01"
+                                              min="0"
+                                              max={Math.max(0, remaining)}
+                                              value={assigned || ''}
+                                              onChange={(e) => setItemAllocationAmounts(prev => ({
+                                                ...prev,
+                                                [student.id]: {
+                                                  ...(prev[student.id] || {}),
+                                                  [item.id]: parseFloat(e.target.value) || 0,
+                                                },
+                                              }))}
+                                              className="w-24 px-2 py-2 border border-gray-300 rounded-lg text-sm"
+                                              placeholder="USD"
+                                            />
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
                                 <div className="flex flex-col sm:flex-row gap-3 sm:gap-6 mb-4">
                                   <label className={`flex items-center gap-2 ${!canFull ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
                                     <input
