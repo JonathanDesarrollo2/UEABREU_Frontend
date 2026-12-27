@@ -228,6 +228,7 @@ export default function PaymentValidation({
       initial[s.id] = { selected: false, mode: 'full', partialBs: '' };
     });
     setPayConfig(initial);
+    setItemAllocationAmounts({});
   }, [students]);
 
   // ═══════════════════════════════════════════════════════════════
@@ -248,6 +249,9 @@ export default function PaymentValidation({
   const getAssignedUSD = (studentId: string): number => {
     const cfg = payConfig[studentId];
     if (!cfg || !cfg.selected) return 0;
+    const itemTotal = Object.values(itemAllocationAmounts[studentId] || {})
+      .reduce((sum, amount) => sum + Number(amount || 0), 0);
+    if (itemTotal > 0) return Math.round(itemTotal * 100) / 100;
     const debt = getDebtUSD(studentId);
     
     if (cfg.mode === 'full') return debt;
@@ -260,6 +264,9 @@ export default function PaymentValidation({
   const getAssignedBs = (studentId: string): number => {
     const cfg = payConfig[studentId];
     if (!cfg || !cfg.selected) return 0;
+    if (Object.values(itemAllocationAmounts[studentId] || {}).some(amount => Number(amount) > 0)) {
+      return Math.round(getAssignedUSD(studentId) * (bcvRate?.PriceRateBCV || 0) * 100) / 100;
+    }
     const debtBs = getDebtBs(studentId);
     
     if (cfg.mode === 'full') return debtBs;
@@ -271,25 +278,28 @@ export default function PaymentValidation({
     (sum, sid) => sum + getAssignedUSD(sid),
     0
   );
+  const hasSelectedItems = Object.keys(payConfig).some(sid =>
+    payConfig[sid].selected && Object.values(itemAllocationAmounts[sid] || {}).some(amount => Number(amount) > 0)
+  );
 
   const totalAvailableUSD = paymentType === 'past' 
     ? (parseFloat(pastPaymentAmountBs) || 0) / (bcvRate?.PriceRateBCV || 1) 
     : Infinity;
 
-  const totalBs = Object.keys(payConfig).reduce(
-    (sum, sid) => sum + getAssignedBs(sid),
-    0
-  );
+  const totalBs = hasSelectedItems
+    ? Math.round(totalAssignedUSD * (bcvRate?.PriceRateBCV || 0) * 100) / 100
+    : Object.keys(payConfig).reduce((sum, sid) => sum + getAssignedBs(sid), 0);
 
   // Validaciones
   const hasIncompletePartial = Object.keys(payConfig).some(sid => {
     const cfg = payConfig[sid];
-    return cfg.selected && cfg.mode === 'partial' && (!cfg.partialBs || parseFloat(cfg.partialBs) <= 0);
+    const hasItems = Object.values(itemAllocationAmounts[sid] || {}).some(amount => Number(amount) > 0);
+    return cfg.selected && !hasItems && cfg.mode === 'partial' && (!cfg.partialBs || parseFloat(cfg.partialBs) <= 0);
   });
 
   const hasExcessPartial = Object.keys(payConfig).some(sid => {
     const cfg = payConfig[sid];
-    if (!cfg.selected || cfg.mode !== 'partial') return false;
+    if (!cfg.selected || cfg.mode !== 'partial' || Object.values(itemAllocationAmounts[sid] || {}).some(amount => Number(amount) > 0)) return false;
     const bs = parseFloat(cfg.partialBs) || 0;
     const debtBs = getDebtBs(sid);
     return paymentType === 'today' && bs > debtBs + 0.01;
@@ -300,7 +310,10 @@ export default function PaymentValidation({
     isStep1Valid = totalAssignedUSD > 0 && !hasIncompletePartial && !hasExcessPartial;
   } else {
     const diff = Math.abs(totalAvailableUSD - totalAssignedUSD);
-    isStep1Valid = totalAssignedUSD > 0 && diff < 0.05 && !hasIncompletePartial;
+    const matches = hasSelectedItems
+      ? Math.round(totalAvailableUSD * 100) === Math.round(totalAssignedUSD * 100)
+      : diff < 0.05;
+    isStep1Valid = totalAssignedUSD > 0 && matches && !hasIncompletePartial;
   }
 
   const isStep3Valid =
@@ -440,7 +453,7 @@ export default function PaymentValidation({
               studentId: sid,
               amountUSD: Number(getAssignedUSD(sid).toFixed(2)),
             }));
-          const itemAllocations = Object.keys(itemAllocationAmounts).flatMap(studentId =>
+          const itemAllocations = Object.keys(itemAllocationAmounts).filter(studentId => payConfig[studentId]?.selected).flatMap(studentId =>
             Object.entries(itemAllocationAmounts[studentId] || {})
               .filter(([, amount]) => Number(amount) > 0)
               .map(([feeItemId, amount]) => ({
@@ -476,6 +489,7 @@ export default function PaymentValidation({
           setPastPaymentAmountBs('');
           setBankForm(prev => ({ ...prev, Reference: '', ClientID: '', PhoneNumber: '' }));
           setPayConfig({});
+          setItemAllocationAmounts({});
         } catch (depErr: any) {
           const serverMessage =
             depErr?.response?.data?.error?.[0] ||
@@ -513,7 +527,7 @@ export default function PaymentValidation({
     }));
   };
 
-  const switchPaymentType = (type: 'today' | 'past') => {
+    const switchPaymentType = (type: 'today' | 'past') => {
     if (type === paymentType) return;
     setPaymentType(type);
     setStep(1);
@@ -521,6 +535,7 @@ export default function PaymentValidation({
     setResult(null);
     setDepositResult(null);
     setPayConfig({});
+    setItemAllocationAmounts({});
     students.forEach(s => {
       setPayConfig(prev => ({
         ...prev,
@@ -722,7 +737,8 @@ export default function PaymentValidation({
   // ═══════════════════════════════════════════════════════════════
   // RENDER
   // ═══════════════════════════════════════════════════════════════
-  const studentsWithDebt = students.filter(s => (s.balance || 0) < 0);
+  const studentsWithDebt = students.filter(s => (s.balance || 0) < 0 ||
+    (pendingItemsByStudent[s.id] || []).some(item => Number(item.remainingUSD) > 0));
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white p-4 sm:p-6">
@@ -963,7 +979,7 @@ export default function PaymentValidation({
                                   <div className="mb-4 bg-white border border-indigo-100 rounded-lg p-3">
                                     <p className="text-sm font-bold text-indigo-800 mb-2">Asignar por concepto</p>
                                     <div className="space-y-2">
-                                      {pendingItemsByStudent[student.id].map((item: any) => {
+                                      {pendingItemsByStudent[student.id].filter((item: any) => Number(item.remainingUSD) > 0).map((item: any) => {
                                         const remaining = Number(item.remainingUSD || 0);
                                         const assigned = Number(itemAllocationAmounts[student.id]?.[item.id] || 0);
                                         return (
@@ -971,9 +987,18 @@ export default function PaymentValidation({
                                             <div className="min-w-0">
                                               <p className="text-xs sm:text-sm font-semibold text-gray-800 truncate">{item.description}</p>
                                               <p className="text-[10px] sm:text-xs text-gray-500">
-                                                Restante: {formatUsd(remaining)}
+                                                Total: {formatUsd(Number(item.amountUSD))} · Restante: {formatUsd(remaining)}
                                               </p>
                                             </div>
+                                            <input
+                                              type="checkbox"
+                                              checked={assigned > 0}
+                                              onChange={(e) => setItemAllocationAmounts(prev => ({
+                                                ...prev,
+                                                [student.id]: { ...(prev[student.id] || {}), [item.id]: e.target.checked ? remaining : 0 },
+                                              }))}
+                                              aria-label={`Seleccionar ${item.description}`}
+                                            />
                                             <input
                                               type="number"
                                               step="0.01"
@@ -994,6 +1019,11 @@ export default function PaymentValidation({
                                         );
                                       })}
                                     </div>
+                                    {Object.values(itemAllocationAmounts[student.id] || {}).some(amount => Number(amount) > 0) && (
+                                      <p className="text-xs text-indigo-700 mt-2">
+                                        Total seleccionado: {formatUsd(getAssignedUSD(student.id))} · ≈ {formatBs(getAssignedBs(student.id))}
+                                      </p>
+                                    )}
                                   </div>
                                 )}
                                 <div className="flex flex-col sm:flex-row gap-3 sm:gap-6 mb-4">

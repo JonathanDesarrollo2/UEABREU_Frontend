@@ -73,10 +73,12 @@ export default function ManualBalance() {
     setFormData,
     handleSubmit,
     updateTransactionType,
-  } = useBalanceTransaction(
+    } = useBalanceTransaction(
     selectedRep,
     transactionType,
     async () => {
+      setItemAllocationAmounts({});
+      setPendingItems([]);
       if (selectedRep) {
         const updatedRep = await loadRepresentativeDetails(selectedRep.id);
         if (updatedRep) {
@@ -92,37 +94,51 @@ export default function ManualBalance() {
   const [moveAmountBs, setMoveAmountBs] = useState<number>(0);
   const [movingPayment, setMovingPayment] = useState(false);
   const [pendingItems, setPendingItems] = useState<any[]>([]);
+  const [moveItems, setMoveItems] = useState<any[]>([]);
+  const [moveSourceAmounts, setMoveSourceAmounts] = useState<Record<string, number>>({});
   const [itemAllocationAmounts, setItemAllocationAmounts] = useState<Record<string, number>>({});
+  const [itemReallocateSource, setItemReallocateSource] = useState<string>('');
   const [itemReallocateTarget, setItemReallocateTarget] = useState<string>('');
   const [itemReallocateAmount, setItemReallocateAmount] = useState<number>(0);
 
   useEffect(() => {
+    let cancelled = false;
+    setPendingItems([]);
+    setItemAllocationAmounts({});
     if (!formData.studentId) {
-      setPendingItems([]);
-      setItemAllocationAmounts({});
       return;
     }
     getStudentPendingItems(formData.studentId)
       .then((response) => {
+        if (cancelled) return;
         if (response.result && !response.content?.requiresMigration) {
           setPendingItems(response.content.items || []);
         } else {
           setPendingItems([]);
         }
       })
-      .catch(() => setPendingItems([]));
+      .catch(() => { if (!cancelled) setPendingItems([]); });
+    return () => { cancelled = true; };
   }, [formData.studentId]);
 
   useEffect(() => {
+    if (transactionType !== 'deposit') {
+      setFormData(prev => ({ ...prev, itemAllocations: undefined }));
+      return;
+    }
     const itemAllocations = pendingItems
       .filter(item => Number(itemAllocationAmounts[item.id] || 0) > 0)
       .map(item => ({
         feeItemId: item.id,
         amountUSD: Number(itemAllocationAmounts[item.id]),
       }));
-    setFormData(prev => ({ ...prev, itemAllocations }));
-  }, [pendingItems, itemAllocationAmounts, setFormData]);
-
+    const total = itemAllocations.reduce((sum, item) => sum + item.amountUSD, 0);
+    setFormData(prev => ({
+      ...prev,
+      itemAllocations,
+      ...(total > 0 && selectedDateRate ? { amount: Math.round(total * selectedDateRate * 100) / 100 } : {}),
+    }));
+  }, [pendingItems, itemAllocationAmounts, selectedDateRate, setFormData, transactionType]);
   useEffect(() => {
     const fetchRate = async () => {
       try {
@@ -176,9 +192,11 @@ export default function ManualBalance() {
     return usd * bcvRate.PriceRateBCV;
   };
 
-  const handleTransactionTypeChange = (newType: 'deposit' | 'withdrawal') => {
+    const handleTransactionTypeChange = (newType: 'deposit' | 'withdrawal') => {
     setTransactionType(newType);
     updateTransactionType(newType);
+    setItemAllocationAmounts({});
+    setFormData(prev => ({ ...prev, itemAllocations: undefined, amount: 0 }));
   };
 
   const handleClearRepresentative = () => {
@@ -214,23 +232,22 @@ export default function ManualBalance() {
 
   const openMoveModal = (transaction: any) => {
     if (!selectedRep || !transaction || transaction.type !== 'deposit' || transaction.status !== 'completed') return;
-    if (!hasMultipleStudents) {
-      toast.info('El representante debe tener al menos 2 estudiantes para mover un pago');
-      return;
-    }
     setSelectedTransactionId(transaction.id);
     setMoveTargetStudentId('');
     setMoveAmountBs(transaction.amount || 0);
     setItemReallocateTarget('');
+    setItemReallocateSource('');
     setItemReallocateAmount(0);
+    setMoveItems([]);
+    setMoveSourceAmounts({});
     if (transaction.studentId) {
       getStudentPendingItems(transaction.studentId)
         .then((response) => {
           if (response.result && !response.content?.requiresMigration) {
-            setPendingItems(response.content.items || []);
+            setMoveItems(response.content.items || []);
           }
         })
-        .catch(() => undefined);
+        .catch(() => toast.error('No se pudieron cargar los ítems del estudiante'));
     }
     setShowMoveModal(true);
   };
@@ -241,19 +258,23 @@ export default function ManualBalance() {
     setMoveTargetStudentId('');
     setMoveAmountBs(0);
     setItemReallocateTarget('');
+    setItemReallocateSource('');
     setItemReallocateAmount(0);
+    setMoveItems([]);
+    setMoveSourceAmounts({});
   };
 
-  const handleMovePayment = async () => {
+    const handleMovePayment = async () => {
     if (itemReallocateTarget && selectedTransaction?.studentId) {
-      if (!itemReallocateAmount || itemReallocateAmount <= 0) {
-        toast.error('Ingresa un monto válido para reasignar');
+      if (!itemReallocateSource || !itemReallocateAmount || itemReallocateAmount <= 0) {
+        toast.error('Selecciona el ítem de origen e ingresa un monto válido');
         return;
       }
       setMovingPayment(true);
       try {
         const res = await reallocatePaymentToItem({
           studentId: selectedTransaction.studentId,
+          sourceItemId: itemReallocateSource,
           targetFeeItemId: itemReallocateTarget,
           amountUSD: itemReallocateAmount,
           depositTransactionId: selectedTransaction.id,
@@ -288,7 +309,23 @@ export default function ManualBalance() {
 
     setMovingPayment(true);
     try {
-      const res = await movePaymentBetweenStudents(selectedTransactionId, moveTargetStudentId, moveAmountBs);
+      const sourceAllocations = moveItems
+        .filter(item => Number(moveSourceAmounts[item.id] || 0) > 0)
+        .map(item => ({ feeItemId: item.id, amountUSD: Number(moveSourceAmounts[item.id]) }));
+      if (moveItems.length > 0) {
+        const selectedUSD = Math.round(sourceAllocations.reduce((sum, item) => sum + item.amountUSD, 0) * 100) / 100;
+        const movedUSD = Math.round((moveAmountBs / Number(selectedTransaction?.bcvRate)) * 100) / 100;
+        if (!sourceAllocations.length || selectedUSD !== movedUSD) {
+          toast.error(`Selecciona ítems de origen por un total de ${formatUsd(movedUSD)}`);
+          return;
+        }
+      }
+      const res = await movePaymentBetweenStudents(
+        selectedTransactionId,
+        moveTargetStudentId,
+        moveAmountBs,
+        sourceAllocations.length ? sourceAllocations : undefined
+      );
       if (res.result) {
         toast.success(res.content?.message || 'Pago movido exitosamente');
         closeMoveModal();
@@ -577,7 +614,7 @@ export default function ManualBalance() {
                               {transaction.student.fullName}
                             </div>
                           )}
-                          {hasMultipleStudents && transaction.type === 'deposit' && transaction.status === 'completed' && (
+                          {transaction.studentId && transaction.type === 'deposit' && transaction.status === 'completed' && (
                             <button
                               onClick={() => openMoveModal(transaction)}
                               className="mt-2 px-3 py-1 bg-indigo-100 text-indigo-700 rounded hover:bg-indigo-200 text-xs"
@@ -621,11 +658,11 @@ export default function ManualBalance() {
                   </div>
                 )}
 
-                {pendingItems.length > 0 && (
+                {transactionType === 'deposit' && pendingItems.some(item => Number(item.remainingUSD) > 0) && (
                   <div className="mb-6 bg-indigo-50 border border-indigo-200 rounded-xl p-4">
                     <h4 className="text-sm font-bold text-indigo-800 mb-3">Asignar pago por concepto</h4>
                     <div className="space-y-3">
-                      {pendingItems.map(item => {
+                      {pendingItems.filter(item => Number(item.remainingUSD) > 0).map(item => {
                         const remaining = Number(item.remainingUSD || 0);
                         const assigned = Number(itemAllocationAmounts[item.id] || 0);
                         return (
@@ -637,6 +674,14 @@ export default function ManualBalance() {
                                   Restante: {formatUsd(remaining)} · Total: {formatUsd(Number(item.amountUSD))}
                                 </p>
                               </div>
+                              <input
+                                type="checkbox"
+                                checked={assigned > 0}
+                                onChange={(e) => setItemAllocationAmounts(prev => ({
+                                  ...prev, [item.id]: e.target.checked ? remaining : 0,
+                                }))}
+                                aria-label={`Seleccionar ${item.description}`}
+                              />
                               <input
                                 type="number"
                                 step="0.01"
@@ -841,7 +886,7 @@ export default function ManualBalance() {
               )}
             </div>
 
-            {pendingItems.length > 0 && (
+            {moveItems.length > 0 && (
               <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-3">
                 <label className="block text-sm font-semibold text-amber-800 mb-2">
                   Reasignar dentro del mismo estudiante
@@ -852,8 +897,8 @@ export default function ManualBalance() {
                   className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
                 >
                   <option value="">Mover entre estudiantes (modo actual)</option>
-                  {pendingItems
-                    .filter(item => item.category !== 'MENSUALIDAD')
+                  {moveItems
+                    .filter(item => Number(item.remainingUSD) > 0)
                     .map(item => (
                       <option key={item.id} value={item.id}>
                         {item.description} — restante {formatUsd(Number(item.remainingUSD || 0))}
@@ -862,6 +907,16 @@ export default function ManualBalance() {
                 </select>
                 {itemReallocateTarget && (
                   <>
+                    <select
+                      value={itemReallocateSource}
+                      onChange={(e) => setItemReallocateSource(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
+                    >
+                      <option value="">Selecciona el ítem de origen</option>
+                      {moveItems.filter(item => item.id !== itemReallocateTarget && Number(item.paidUSD) > 0).map(item => (
+                        <option key={item.id} value={item.id}>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</option>
+                      ))}
+                    </select>
                     <input
                       type="number"
                       step="0.01"
@@ -876,6 +931,24 @@ export default function ManualBalance() {
                     </p>
                   </>
                 )}
+              </div>
+            )}
+
+            {!itemReallocateTarget && moveItems.length > 0 && (
+              <div className="mb-4 border border-indigo-200 rounded-lg p-3">
+                <p className="text-sm font-semibold text-indigo-800 mb-2">Ítems de origen del monto a mover</p>
+                {moveItems.filter(item => Number(item.paidUSD) > 0).map(item => (
+                  <label key={item.id} className="flex items-center justify-between gap-2 text-sm mb-2">
+                    <span>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</span>
+                    <input
+                      type="number" min="0" max={Number(item.paidUSD)} step="0.01"
+                      value={moveSourceAmounts[item.id] || ''}
+                      onChange={event => setMoveSourceAmounts(prev => ({ ...prev, [item.id]: Number(event.target.value) || 0 }))}
+                      className="w-24 px-2 py-1 border border-gray-300 rounded-lg"
+                      placeholder="USD"
+                    />
+                  </label>
+                ))}
               </div>
             )}
 
@@ -931,9 +1004,14 @@ export default function ManualBalance() {
               >
                 Cancelar
               </button>
-              <button
+                            <button
                 onClick={handleMovePayment}
-                disabled={movingPayment || !moveTargetStudentId || moveAmountBs <= 0 || moveAmountBs > (selectedTransaction.amount || 0)}
+                disabled={
+                  movingPayment ||
+                  (itemReallocateTarget
+                    ? (!itemReallocateSource || itemReallocateAmount <= 0)
+                    : (!moveTargetStudentId || moveAmountBs <= 0 || moveAmountBs > (selectedTransaction.amount || 0)))
+                }
                 className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors inline-flex items-center gap-2"
               >
                 {movingPayment ? (

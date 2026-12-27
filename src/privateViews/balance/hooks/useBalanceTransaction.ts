@@ -80,7 +80,7 @@ export const useBalanceTransaction = (
         createdBy: validCreatedBy,
         studentId: formData.studentId || undefined,
         paymentDate: formData.paymentDate,
-        itemAllocations: formData.itemAllocations,
+        itemAllocations: transactionType === 'deposit' ? formData.itemAllocations : undefined,
       };
 
       const response = await api.post(endpoint, transactionData);
@@ -94,6 +94,7 @@ export const useBalanceTransaction = (
           amount: 0,
           reference: '',
           description: transactionType === 'deposit' ? 'Depósito manual' : 'Retiro manual',
+          itemAllocations: undefined,
         }));
         onSuccess();
       } else {

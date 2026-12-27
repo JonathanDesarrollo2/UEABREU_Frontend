@@ -89,12 +89,14 @@ export async function manualWithdrawal(
 export async function movePaymentBetweenStudents(
   transactionId: string,
   targetStudentId: string,
-  amountToMove: number
+  amountToMove: number,
+  sourceAllocations?: Array<{ feeItemId: string; amountUSD: number }>
 ) {
   const response = await api.post('/private/balance/transaction/move', {
     transactionId,
     targetStudentId,
     amountToMove,
+    sourceAllocations,
   });
   return response.data;
 }
