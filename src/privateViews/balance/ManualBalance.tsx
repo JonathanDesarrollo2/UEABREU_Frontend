@@ -558,14 +558,13 @@ export default function ManualBalance() {
   const pendingDebts = moveItems.filter(i => Number(i.remainingUSD) > 0.001);
   // 🔥 CORRECCIÓN CLAVE: Solo conceptos con saldo positivo/a favor (paidUSD > amountUSD / remainingUSD < 0)
   const paidSourceItems = moveItems.filter(i => Number(i.paidUSD) - Number(i.amountUSD) > 0.001);
-  const selectedDebtObj = pendingDebts.find(i => i.id === selectedDebtItemId);
   const selectedPaidSourceObj = paidSourceItems.find(i => i.id === sourcePaidItemId);
   const mensualidadObj = moveItems.find(i => i.category === 'MENSUALIDAD');
   const mensualidadCredit = mensualidadObj
     ? Math.max(0, Number(mensualidadObj.paidUSD) - Number(mensualidadObj.amountUSD))
     : 0;
   const otherStudents = studentOptions.filter(s => s.id !== moveSourceStudentId);
-
+  
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 p-4 md:p-6">
       <div className="max-w-6xl mx-auto">
