@@ -355,7 +355,7 @@ export default function ManualBalance() {
   // Reasignar pago entre deudas del mismo estudiante
   const handleReallocateSameStudent = async () => {
     if (!moveSourceStudentId || !selectedDebtItemId || !sourcePaidItemId) {
-      toast.error('Selecciona la deuda destino y el concepto de origen');
+      toast.error('Selecciona la deuda destino y el concepto de origen con saldo a favor');
       return;
     }
     const amount = Math.round((parseFloat(reallocateAmountUSD) || 0) * 100) / 100;
@@ -366,6 +366,16 @@ export default function ManualBalance() {
     const targetItem = moveItems.find(i => i.id === selectedDebtItemId);
     if (targetItem && amount > Number(targetItem.remainingUSD) + 0.01) {
       toast.error(`El monto no puede superar lo pendiente de la deuda (${formatUsd(Number(targetItem.remainingUSD))})`);
+      return;
+    }
+    const sourceItem = moveItems.find(i => i.id === sourcePaidItemId);
+    if (!sourceItem) {
+      toast.error('Selecciona un concepto de origen válido');
+      return;
+    }
+    const sourceCredit = Math.max(0, Number(sourceItem.paidUSD) - Number(sourceItem.amountUSD));
+    if (amount > sourceCredit + 0.01) {
+      toast.error(`Solo hay ${formatUsd(sourceCredit)} a favor en "${sourceItem.description}"`);
       return;
     }
 
@@ -414,19 +424,20 @@ export default function ManualBalance() {
 
     const bcv = Number(selectedTransaction?.bcvRate || 1);
     const movedUSD = Math.round((moveAmountBs / bcv) * 100) / 100;
-    const paidItems = moveItems.filter(i => Number(i.paidUSD) > 0);
+    const positiveItems = moveItems.filter(i => Number(i.paidUSD) - Number(i.amountUSD) > 0.001);
 
     let sourceAllocations: Array<{ feeItemId: string; amountUSD: number }> | undefined;
 
-    if (paidItems.length > 0) {
-      const chosenSourceId = moveSourceAllocationItemId || paidItems[0].id;
-      const chosenSource = paidItems.find(i => i.id === chosenSourceId);
+    if (positiveItems.length > 0) {
+      const chosenSourceId = moveSourceAllocationItemId || positiveItems[0].id;
+      const chosenSource = positiveItems.find(i => i.id === chosenSourceId);
       if (!chosenSource) {
-        toast.error('Selecciona de qué concepto sale el dinero');
+        toast.error('Selecciona de qué concepto con saldo a favor sale el dinero');
         return;
       }
-      if (movedUSD > Number(chosenSource.paidUSD) + 0.01) {
-        toast.error(`El concepto "${chosenSource.description}" solo tiene ${formatUsd(Number(chosenSource.paidUSD))} pagado`);
+      const sourceCredit = Math.max(0, Number(chosenSource.paidUSD) - Number(chosenSource.amountUSD));
+      if (movedUSD > sourceCredit + 0.01) {
+        toast.error(`El concepto "${chosenSource.description}" solo tiene ${formatUsd(sourceCredit)} a favor`);
         return;
       }
       sourceAllocations = [{ feeItemId: chosenSource.id, amountUSD: movedUSD }];
@@ -544,8 +555,10 @@ export default function ManualBalance() {
 
   // Datos derivados para el modal
   const modalStudentObj = studentOptions.find(s => s.id === moveSourceStudentId);
-  const pendingDebts = moveItems.filter(i => Number(i.remainingUSD) > 0);
-  const paidSourceItems = moveItems.filter(i => Number(i.paidUSD) > 0);
+  const pendingDebts = moveItems.filter(i => Number(i.remainingUSD) > 0.001);
+  // 🔥 CORRECCIÓN CLAVE: Solo conceptos con saldo positivo/a favor (paidUSD > amountUSD / remainingUSD < 0)
+  const paidSourceItems = moveItems.filter(i => Number(i.paidUSD) - Number(i.amountUSD) > 0.001);
+  const selectedDebtObj = pendingDebts.find(i => i.id === selectedDebtItemId);
   const selectedPaidSourceObj = paidSourceItems.find(i => i.id === sourcePaidItemId);
   const mensualidadObj = moveItems.find(i => i.category === 'MENSUALIDAD');
   const mensualidadCredit = mensualidadObj
@@ -1113,7 +1126,7 @@ export default function ManualBalance() {
                     2. Deudas pendientes de este estudiante
                   </h4>
                   <p className="text-xs text-gray-500 mb-3">
-                    Selecciona una deuda para asignarle dinero desde el saldo pagado/a favor del mismo estudiante (no cambia el saldo global).
+                    Selecciona una deuda para asignarle dinero desde el saldo a favor del mismo estudiante (no cambia el saldo global).
                   </p>
 
                   {pendingDebts.length === 0 ? (
@@ -1157,64 +1170,76 @@ export default function ManualBalance() {
 
                             {isSelected && (
                               <div className="mt-3 pt-3 border-t border-indigo-100 space-y-3" onClick={(e) => e.stopPropagation()}>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                  <div>
-                                    <label className="block text-xs font-semibold text-gray-600 mb-1">
-                                      Sacar saldo de:
-                                    </label>
-                                    <select
-                                      value={sourcePaidItemId}
-                                      onChange={(e) => setSourcePaidItemId(e.target.value)}
-                                      className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm"
-                                    >
-                                      <option value="">Selecciona concepto con saldo...</option>
-                                      {paidSourceItems.map((src) => (
-                                        <option key={src.id} value={src.id}>
-                                          {src.description} (Pagado: {formatUsd(Number(src.paidUSD))})
-                                        </option>
-                                      ))}
-                                    </select>
+                                {paidSourceItems.length === 0 ? (
+                                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-800">
+                                    No hay ningún concepto con saldo a favor disponible para reasignar en este estudiante.
                                   </div>
-                                  <div>
-                                    <label className="block text-xs font-semibold text-gray-600 mb-1">
-                                      Monto a aplicar (USD):
-                                    </label>
-                                    <div className="flex gap-2">
-                                      <input
-                                        type="number"
-                                        step="0.01"
-                                        min="0.01"
-                                        max={rem}
-                                        value={reallocateAmountUSD}
-                                        onChange={(e) => setReallocateAmountUSD(e.target.value)}
-                                        className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm font-bold"
-                                        placeholder="0.00"
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() => setReallocateAmountUSD(String(rem))}
-                                        className="px-2.5 py-2 bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold hover:bg-indigo-200 whitespace-nowrap"
-                                      >
-                                        Saldar
-                                      </button>
+                                ) : (
+                                  <>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <div>
+                                        <label className="block text-xs font-semibold text-gray-600 mb-1">
+                                          Sacar saldo a favor de:
+                                        </label>
+                                        <select
+                                          value={sourcePaidItemId}
+                                          onChange={(e) => setSourcePaidItemId(e.target.value)}
+                                          className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm"
+                                        >
+                                          <option value="">Selecciona concepto con saldo a favor...</option>
+                                          {paidSourceItems.map((src) => {
+                                            const credit = Math.max(0, Number(src.paidUSD) - Number(src.amountUSD));
+                                            return (
+                                              <option key={src.id} value={src.id}>
+                                                {src.description} (A favor: {formatUsd(credit)})
+                                              </option>
+                                            );
+                                          })}
+                                        </select>
+                                      </div>
+                                      <div>
+                                        <label className="block text-xs font-semibold text-gray-600 mb-1">
+                                          Monto a aplicar (USD):
+                                        </label>
+                                        <div className="flex gap-2">
+                                          <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0.01"
+                                            max={rem}
+                                            value={reallocateAmountUSD}
+                                            onChange={(e) => setReallocateAmountUSD(e.target.value)}
+                                            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm font-bold"
+                                            placeholder="0.00"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => setReallocateAmountUSD(String(rem))}
+                                            className="px-2.5 py-2 bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold hover:bg-indigo-200 whitespace-nowrap"
+                                          >
+                                            Saldar
+                                          </button>
+                                        </div>
+                                      </div>
                                     </div>
-                                  </div>
-                                </div>
 
-                                {selectedPaidSourceObj && (
-                                  <p className="text-xs text-gray-500">
-                                    Disponible en <strong>{selectedPaidSourceObj.description}</strong>: {formatUsd(Number(selectedPaidSourceObj.paidUSD))}
-                                  </p>
+                                    {selectedPaidSourceObj && (
+                                      <p className="text-xs text-gray-500">
+                                        Disponible a favor en <strong>{selectedPaidSourceObj.description}</strong>:{' '}
+                                        {formatUsd(Math.max(0, Number(selectedPaidSourceObj.paidUSD) - Number(selectedPaidSourceObj.amountUSD)))}
+                                      </p>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={handleReallocateSameStudent}
+                                      disabled={movingPayment || !sourcePaidItemId || !(parseFloat(reallocateAmountUSD) > 0)}
+                                      className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors"
+                                    >
+                                      {movingPayment ? 'Aplicando...' : `Reasignar ${formatUsd(parseFloat(reallocateAmountUSD) || 0)} a esta deuda`}
+                                    </button>
+                                  </>
                                 )}
-
-                                <button
-                                  type="button"
-                                  onClick={handleReallocateSameStudent}
-                                  disabled={movingPayment || !sourcePaidItemId || !(parseFloat(reallocateAmountUSD) > 0)}
-                                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors"
-                                >
-                                  {movingPayment ? 'Aplicando...' : `Reasignar ${formatUsd(parseFloat(reallocateAmountUSD) || 0)} a esta deuda`}
-                                </button>
                               </div>
                             )}
                           </div>
@@ -1257,19 +1282,22 @@ export default function ManualBalance() {
                         {paidSourceItems.length > 0 && (
                           <div>
                             <label className="block text-xs font-semibold text-gray-600 mb-1">
-                              Descontar de (origen):
+                              Descontar de (saldo a favor):
                             </label>
                             <select
                               value={moveSourceAllocationItemId}
                               onChange={(e) => setMoveSourceAllocationItemId(e.target.value)}
                               className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm"
                             >
-                              <option value="">Mensualidad / Primer concepto con saldo</option>
-                              {paidSourceItems.map((src) => (
-                                <option key={src.id} value={src.id}>
-                                  {src.description} (Pagado: {formatUsd(Number(src.paidUSD))})
-                                </option>
-                              ))}
+                              <option value="">Mensualidad / Primer concepto con saldo a favor</option>
+                              {paidSourceItems.map((src) => {
+                                const credit = Math.max(0, Number(src.paidUSD) - Number(src.amountUSD));
+                                return (
+                                  <option key={src.id} value={src.id}>
+                                    {src.description} (A favor: {formatUsd(credit)})
+                                  </option>
+                                );
+                              })}
                             </select>
                           </div>
                         )}
