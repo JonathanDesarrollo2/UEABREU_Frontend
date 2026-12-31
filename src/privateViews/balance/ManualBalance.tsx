@@ -51,22 +51,30 @@ export default function ManualBalance() {
   const [rateNotFound, setRateNotFound] = useState(false);
   const [loadingDateRate, setLoadingDateRate] = useState(false);
 
-  // Estados de ítems y modal (declarados antes de useBalanceTransaction)
+  // Estados de ítems y mapa por estudiante
   const [pendingItems, setPendingItems] = useState<any[]>([]);
   const [itemAllocationAmounts, setItemAllocationAmounts] = useState<Record<string, number>>({});
   const [studentItemsMap, setStudentItemsMap] = useState<Record<string, any[]>>({});
   const [expandedStudentItems, setExpandedStudentItems] = useState<Record<string, boolean>>({});
   const [itemsRefreshTick, setItemsRefreshTick] = useState(0);
 
+  // Estados del modal de mover / reasignar
   const [showMoveModal, setShowMoveModal] = useState(false);
-  const [moveTargetStudentId, setMoveTargetStudentId] = useState<string>('');
-  const [moveAmountBs, setMoveAmountBs] = useState<number>(0);
-  const [movingPayment, setMovingPayment] = useState(false);
+  const [moveSourceStudentId, setMoveSourceStudentId] = useState<string>('');
   const [moveItems, setMoveItems] = useState<any[]>([]);
-  const [moveSourceAmounts, setMoveSourceAmounts] = useState<Record<string, number>>({});
-  const [itemReallocateSource, setItemReallocateSource] = useState<string>('');
-  const [itemReallocateTarget, setItemReallocateTarget] = useState<string>('');
-  const [itemReallocateAmount, setItemReallocateAmount] = useState<number>(0);
+  const [loadingMoveItems, setLoadingMoveItems] = useState(false);
+
+  // Reasignar entre conceptos del mismo estudiante
+  const [selectedDebtItemId, setSelectedDebtItemId] = useState<string>('');
+  const [sourcePaidItemId, setSourcePaidItemId] = useState<string>('');
+  const [reallocateAmountUSD, setReallocateAmountUSD] = useState<string>('');
+
+  // Mover a otro estudiante (hijo)
+  const [moveTargetStudentId, setMoveTargetStudentId] = useState<string>('');
+  const [moveSourceAllocationItemId, setMoveSourceAllocationItemId] = useState<string>('');
+  const [moveAmountBs, setMoveAmountBs] = useState<number>(0);
+
+  const [movingPayment, setMovingPayment] = useState(false);
 
   const {
     searchTerm,
@@ -111,15 +119,17 @@ export default function ManualBalance() {
     }
   );
 
+  const studentOptions = selectedRep?.students || [];
+  const hasMultipleStudents = studentOptions.length > 1;
+
   // Autoseleccionar si el representante tiene 1 solo estudiante
   useEffect(() => {
-    const studentOptions = selectedRep?.students || [];
     if (selectedRep && studentOptions.length === 1 && !formData.studentId) {
       setFormData(prev => ({ ...prev, studentId: studentOptions[0].id }));
     }
-  }, [selectedRep, formData.studentId, setFormData]);
+  }, [selectedRep, studentOptions, formData.studentId, setFormData]);
 
-  // Cargar ítems del estudiante seleccionado en el formulario de depósito
+  // Cargar ítems del estudiante seleccionado en el formulario derecho
   useEffect(() => {
     let cancelled = false;
     setPendingItems([]);
@@ -138,7 +148,7 @@ export default function ManualBalance() {
     return () => { cancelled = true; };
   }, [formData.studentId, itemsRefreshTick]);
 
-  // Cargar ítems de TODOS los estudiantes del representante (para mostrar Mensualidad y desglose)
+  // Cargar mapa de ítems de todos los hijos del representante
   useEffect(() => {
     if (!selectedRep) {
       setStudentItemsMap({});
@@ -162,7 +172,7 @@ export default function ManualBalance() {
     return () => { cancelled = true; };
   }, [selectedRep, itemsRefreshTick]);
 
-  // Sincronizar itemAllocations con el formulario
+  // Sincronizar ítems seleccionados con el depósito del formulario
   useEffect(() => {
     if (transactionType !== 'deposit') {
       setFormData(prev => ({ ...prev, itemAllocations: undefined }));
@@ -260,10 +270,6 @@ export default function ManualBalance() {
     setSelectedTransactionId(null);
   };
 
-  const studentOptions = selectedRep?.students || [];
-  const hasMultipleStudents = studentOptions.length > 1;
-
-  // Resolver ID de estudiante para una transacción (aunque no venga transaction.studentId)
   const resolveTxStudentId = (tx: any): string | null => {
     if (!tx) return null;
     return tx.studentId || tx.student?.id || (studentOptions.length === 1 ? studentOptions[0].id : null);
@@ -278,128 +284,171 @@ export default function ManualBalance() {
 
   const selectedTransaction = transactions.find(t => t.id === selectedTransactionId);
 
+  // Cargar ítems del estudiante seleccionado dentro del modal
+  useEffect(() => {
+    if (!showMoveModal || !moveSourceStudentId) {
+      setMoveItems([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingMoveItems(true);
+    getStudentPendingItems(moveSourceStudentId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.result && !res.content?.requiresMigration) {
+          setMoveItems(res.content.items || []);
+        } else {
+          setMoveItems([]);
+        }
+      })
+      .catch(() => { if (!cancelled) setMoveItems([]); })
+      .finally(() => { if (!cancelled) setLoadingMoveItems(false); });
+    return () => { cancelled = true; };
+  }, [showMoveModal, moveSourceStudentId, itemsRefreshTick]);
+
   const openMoveModal = (transaction: any) => {
     if (!selectedRep || !transaction || transaction.type !== 'deposit' || transaction.status !== 'completed') return;
-    const txStudentId = resolveTxStudentId(transaction);
+    const initialStudentId = resolveTxStudentId(transaction) || '';
     setSelectedTransactionId(transaction.id);
+    setMoveSourceStudentId(initialStudentId);
+    setSelectedDebtItemId('');
+    setSourcePaidItemId('');
+    setReallocateAmountUSD('');
     setMoveTargetStudentId('');
+    setMoveSourceAllocationItemId('');
     setMoveAmountBs(transaction.amount || 0);
-    setItemReallocateTarget('');
-    setItemReallocateSource('');
-    setItemReallocateAmount(0);
-    setMoveItems([]);
-    setMoveSourceAmounts({});
-    if (txStudentId) {
-      getStudentPendingItems(txStudentId)
-        .then((response) => {
-          if (response.result && !response.content?.requiresMigration) {
-            setMoveItems(response.content.items || []);
-          } else {
-            setMoveItems([]);
-          }
-        })
-        .catch(() => toast.error('No se pudieron cargar los ítems del estudiante'));
-    }
     setShowMoveModal(true);
   };
 
   const closeMoveModal = () => {
     setShowMoveModal(false);
     setSelectedTransactionId(null);
-    setMoveTargetStudentId('');
-    setMoveAmountBs(0);
-    setItemReallocateTarget('');
-    setItemReallocateSource('');
-    setItemReallocateAmount(0);
+    setMoveSourceStudentId('');
     setMoveItems([]);
-    setMoveSourceAmounts({});
+    setSelectedDebtItemId('');
+    setSourcePaidItemId('');
+    setReallocateAmountUSD('');
+    setMoveTargetStudentId('');
+    setMoveSourceAllocationItemId('');
+    setMoveAmountBs(0);
   };
 
-  const handleMovePayment = async () => {
-    const txStudentId = resolveTxStudentId(selectedTransaction);
+  // Cuando cambia el estudiante en el modal, resetear selecciones
+  const handleModalStudentChange = (studentId: string) => {
+    setMoveSourceStudentId(studentId);
+    setSelectedDebtItemId('');
+    setSourcePaidItemId('');
+    setReallocateAmountUSD('');
+    setMoveSourceAllocationItemId('');
+  };
 
-    // Modo 1: Reasignar entre ítems del mismo estudiante
-    if (itemReallocateTarget && txStudentId) {
-      if (!itemReallocateSource || !itemReallocateAmount || itemReallocateAmount <= 0) {
-        toast.error('Selecciona el ítem de origen e ingresa un monto válido');
-        return;
-      }
-      setMovingPayment(true);
-      try {
-        const res = await reallocatePaymentToItem({
-          studentId: txStudentId,
-          sourceItemId: itemReallocateSource,
-          targetFeeItemId: itemReallocateTarget,
-          amountUSD: itemReallocateAmount,
-          description: 'Reasignación administrativa entre ítems',
-        });
-        if (res.result) {
-          toast.success('Pago reasignado correctamente');
-          closeMoveModal();
-          setItemsRefreshTick(t => t + 1);
-          if (selectedRep) {
-            const updatedRep = await loadRepresentativeDetails(selectedRep.id);
-            if (updatedRep) setSelectedRep(updatedRep);
-            loadTransactionHistory(selectedRep.id);
-          }
-        } else {
-          toast.error(res.error?.[0] || 'Error al reasignar el pago');
-        }
-      } catch (error: any) {
-        toast.error(error.response?.data?.error?.[0] || 'Error al reasignar el pago');
-      } finally {
-        setMovingPayment(false);
-      }
-      return;
+  // Helper para refrescar todo tras mover/reasignar
+  const refreshAfterMovement = async () => {
+    setItemsRefreshTick(t => t + 1);
+    if (selectedRep) {
+      const updatedRep = await loadRepresentativeDetails(selectedRep.id);
+      if (updatedRep) setSelectedRep(updatedRep);
+      loadTransactionHistory(selectedRep.id);
     }
+  };
 
-    // Modo 2: Mover entre estudiantes (hijos)
-    if (!selectedTransactionId || !moveTargetStudentId) {
-      toast.error('Selecciona el estudiante destino');
+  // Reasignar pago entre deudas del mismo estudiante
+  const handleReallocateSameStudent = async () => {
+    if (!moveSourceStudentId || !selectedDebtItemId || !sourcePaidItemId) {
+      toast.error('Selecciona la deuda destino y el concepto de origen');
       return;
     }
-    if (!moveAmountBs || moveAmountBs <= 0) {
-      toast.error('Ingresa un monto válido a mover');
+    const amount = Math.round((parseFloat(reallocateAmountUSD) || 0) * 100) / 100;
+    if (amount <= 0) {
+      toast.error('Ingresa un monto mayor a 0');
       return;
     }
-    if (selectedTransaction && moveAmountBs > (selectedTransaction.amount || 0)) {
-      toast.error('El monto a mover no puede ser mayor al monto original del pago');
+    const targetItem = moveItems.find(i => i.id === selectedDebtItemId);
+    if (targetItem && amount > Number(targetItem.remainingUSD) + 0.01) {
+      toast.error(`El monto no puede superar lo pendiente de la deuda (${formatUsd(Number(targetItem.remainingUSD))})`);
       return;
     }
 
     setMovingPayment(true);
     try {
-      const sourceAllocations = moveItems
-        .filter(item => Number(moveSourceAmounts[item.id] || 0) > 0)
-        .map(item => ({ feeItemId: item.id, amountUSD: Number(moveSourceAmounts[item.id]) }));
-      if (moveItems.length > 0) {
-        const selectedUSD = Math.round(sourceAllocations.reduce((sum, item) => sum + item.amountUSD, 0) * 100) / 100;
-        const movedUSD = Math.round((moveAmountBs / Number(selectedTransaction?.bcvRate || 1)) * 100) / 100;
-        if (!sourceAllocations.length || selectedUSD !== movedUSD) {
-          toast.error(`Selecciona ítems de origen por un total de ${formatUsd(movedUSD)}`);
-          return;
-        }
+      const res = await reallocatePaymentToItem({
+        studentId: moveSourceStudentId,
+        sourceItemId: sourcePaidItemId,
+        targetFeeItemId: selectedDebtItemId,
+        amountUSD: amount,
+        description: 'Reasignación administrativa entre conceptos',
+      });
+      if (res.result) {
+        toast.success('Pago reasignado correctamente');
+        setSelectedDebtItemId('');
+        setReallocateAmountUSD('');
+        await refreshAfterMovement();
+      } else {
+        toast.error(res.error?.[0] || 'Error al reasignar el pago');
       }
+    } catch (error: any) {
+      toast.error(error.response?.data?.error?.[0] || 'Error al reasignar el pago');
+    } finally {
+      setMovingPayment(false);
+    }
+  };
+
+  // Mover pago a otro estudiante (hijo)
+  const handleMoveToOtherStudent = async () => {
+    if (!selectedTransactionId || !moveSourceStudentId || !moveTargetStudentId) {
+      toast.error('Selecciona el estudiante destino');
+      return;
+    }
+    if (moveTargetStudentId === moveSourceStudentId) {
+      toast.error('El estudiante destino debe ser diferente al de origen');
+      return;
+    }
+    if (!moveAmountBs || moveAmountBs <= 0) {
+      toast.error('Ingresa un monto válido en Bs');
+      return;
+    }
+    if (selectedTransaction && moveAmountBs > (selectedTransaction.amount || 0) + 0.01) {
+      toast.error('El monto a mover no puede superar el monto original del depósito');
+      return;
+    }
+
+    const bcv = Number(selectedTransaction?.bcvRate || 1);
+    const movedUSD = Math.round((moveAmountBs / bcv) * 100) / 100;
+    const paidItems = moveItems.filter(i => Number(i.paidUSD) > 0);
+
+    let sourceAllocations: Array<{ feeItemId: string; amountUSD: number }> | undefined;
+
+    if (paidItems.length > 0) {
+      const chosenSourceId = moveSourceAllocationItemId || paidItems[0].id;
+      const chosenSource = paidItems.find(i => i.id === chosenSourceId);
+      if (!chosenSource) {
+        toast.error('Selecciona de qué concepto sale el dinero');
+        return;
+      }
+      if (movedUSD > Number(chosenSource.paidUSD) + 0.01) {
+        toast.error(`El concepto "${chosenSource.description}" solo tiene ${formatUsd(Number(chosenSource.paidUSD))} pagado`);
+        return;
+      }
+      sourceAllocations = [{ feeItemId: chosenSource.id, amountUSD: movedUSD }];
+    }
+
+    setMovingPayment(true);
+    try {
       const res = await movePaymentBetweenStudents(
         selectedTransactionId,
         moveTargetStudentId,
         moveAmountBs,
-        sourceAllocations.length ? sourceAllocations : undefined
+        sourceAllocations
       );
       if (res.result) {
         toast.success(res.content?.message || 'Pago movido exitosamente');
         closeMoveModal();
-        setItemsRefreshTick(t => t + 1);
-        if (selectedRep) {
-          const updatedRep = await loadRepresentativeDetails(selectedRep.id);
-          if (updatedRep) setSelectedRep(updatedRep);
-          loadTransactionHistory(selectedRep.id);
-        }
+        await refreshAfterMovement();
       } else {
         toast.error(res.error?.[0] || 'Error al mover el pago');
       }
     } catch (error: any) {
-      toast.error(error.message || 'Error de conexión');
+      toast.error(error.response?.data?.error?.[0] || error.message || 'Error al mover el pago');
     } finally {
       setMovingPayment(false);
     }
@@ -492,6 +541,17 @@ export default function ManualBalance() {
     }
     return null;
   };
+
+  // Datos derivados para el modal
+  const modalStudentObj = studentOptions.find(s => s.id === moveSourceStudentId);
+  const pendingDebts = moveItems.filter(i => Number(i.remainingUSD) > 0);
+  const paidSourceItems = moveItems.filter(i => Number(i.paidUSD) > 0);
+  const selectedPaidSourceObj = paidSourceItems.find(i => i.id === sourcePaidItemId);
+  const mensualidadObj = moveItems.find(i => i.category === 'MENSUALIDAD');
+  const mensualidadCredit = mensualidadObj
+    ? Math.max(0, Number(mensualidadObj.paidUSD) - Number(mensualidadObj.amountUSD))
+    : 0;
+  const otherStudents = studentOptions.filter(s => s.id !== moveSourceStudentId);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 p-4 md:p-6">
@@ -717,7 +777,7 @@ export default function ManualBalance() {
                                 onClick={() => openMoveModal(transaction)}
                                 className="mt-2 px-3 py-1 bg-indigo-100 text-indigo-700 rounded hover:bg-indigo-200 text-xs font-semibold"
                               >
-                                Mover
+                                Mover / Reasignar
                               </button>
                             )}
                           </div>
@@ -947,186 +1007,314 @@ export default function ManualBalance() {
         </div>
       </div>
 
-      {/* Modal para mover pago */}
+      {/* MODAL REDISEÑADO: Mover / Reasignar Pago */}
       {showMoveModal && selectedRep && selectedTransaction && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-gray-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                <FaExchangeAlt className="text-indigo-600" />
-                Mover / Reasignar Pago
-              </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 border border-gray-200 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-200">
+              <div>
+                <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                  <FaExchangeAlt className="text-indigo-600" />
+                  Mover / Reasignar Pago
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Depósito original: {formatBs(selectedTransaction.amount || 0)} (≈ {formatUsd(selectedTransaction.amountUSD || 0)}) · Tasa: {selectedTransaction.bcvRate ? Number(selectedTransaction.bcvRate).toFixed(2) : '—'} Bs/USD
+                </p>
+              </div>
               <button
                 onClick={closeMoveModal}
-                className="text-gray-400 hover:text-gray-600 transition-colors"
+                className="text-gray-400 hover:text-gray-600 p-1"
                 aria-label="Cerrar"
               >
-                <FaTimes />
+                <FaTimes size={18} />
               </button>
             </div>
-            <p className="text-sm text-gray-600 mb-4">
-              Puedes reasignar el pago entre conceptos del mismo estudiante (sin cambiar el saldo global) o moverlo a otro estudiante.
-            </p>
 
-            <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-600">Monto original:</span>
-                <span className="font-bold text-gray-800">{formatBs(selectedTransaction.amount || 0)}</span>
-              </div>
-              <div className="flex justify-between mt-1">
-                <span className="text-gray-600">Tasa original:</span>
-                <span className="text-gray-700">{selectedTransaction.bcvRate ? selectedTransaction.bcvRate.toFixed(4) : '—'} Bs/USD</span>
-              </div>
-              {(selectedTransaction.student || studentOptions.length === 1) && (
-                <div className="flex justify-between mt-1">
-                  <span className="text-gray-600">Estudiante:</span>
-                  <span className="font-semibold text-gray-800">
-                    {selectedTransaction.student?.fullName || studentOptions[0]?.fullName || '—'}
+            {/* PASO 1: Seleccionar Hijo / Estudiante */}
+            <div className="mb-5">
+              <label className="block text-sm font-bold text-gray-700 mb-2">
+                1. Estudiante (Hijo) a gestionar
+              </label>
+              {studentOptions.length === 1 ? (
+                <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex justify-between items-center">
+                  <div>
+                    <p className="font-bold text-indigo-900">{studentOptions[0].fullName}</p>
+                    <p className="text-xs text-indigo-700">
+                      Saldo global actual: {formatUsd(Number(studentOptions[0].balance || 0))}
+                    </p>
+                  </div>
+                  <span className="text-xs bg-indigo-200 text-indigo-800 font-semibold px-2.5 py-1 rounded-full">
+                    Único estudiante
                   </span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {studentOptions.map((st) => {
+                    const active = moveSourceStudentId === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => handleModalStudentChange(st.id)}
+                        className={`text-left p-3 rounded-xl border-2 transition-all ${
+                          active
+                            ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-200'
+                            : 'border-gray-200 bg-white hover:border-indigo-300'
+                        }`}
+                      >
+                        <p className="font-bold text-sm text-gray-800 truncate">{st.fullName}</p>
+                        <p className="text-xs text-gray-600 mt-0.5">
+                          Saldo: <span className={getBalanceColor(Number(st.balance || 0))}>{formatUsd(Number(st.balance || 0))}</span>
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {moveItems.length > 0 && (
-              <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-3">
-                <label className="block text-sm font-semibold text-amber-800 mb-2">
-                  Reasignar dentro del mismo estudiante
-                </label>
-                <select
-                  value={itemReallocateTarget}
-                  onChange={(e) => setItemReallocateTarget(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
-                >
-                  <option value="">Mover a otro estudiante (hijo)</option>
-                  {moveItems
-                    .filter(item => Number(item.remainingUSD) > 0)
-                    .map(item => (
-                      <option key={item.id} value={item.id}>
-                        {item.description} — restante {formatUsd(Number(item.remainingUSD || 0))}
-                      </option>
-                    ))}
-                </select>
-                {itemReallocateTarget && (
-                  <>
-                    <select
-                      value={itemReallocateSource}
-                      onChange={(e) => setItemReallocateSource(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm mb-2"
-                    >
-                      <option value="">Selecciona el ítem de origen (con saldo pagado)</option>
-                      {moveItems.filter(item => item.id !== itemReallocateTarget && Number(item.paidUSD) > 0).map(item => (
-                        <option key={item.id} value={item.id}>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      value={itemReallocateAmount || ''}
-                      onChange={(e) => setItemReallocateAmount(parseFloat(e.target.value) || 0)}
-                      className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg text-sm"
-                      placeholder="Monto USD a reasignar"
-                    />
-                    <p className="text-xs text-amber-700 mt-2">
-                      El balance global no cambia. Si esta operación deja la mensualidad con más de $1 pendiente, puede aplicarse un recargo.
-                    </p>
-                  </>
-                )}
+            {!moveSourceStudentId ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800 text-center">
+                Selecciona un estudiante arriba para ver sus deudas y opciones de movimiento.
               </div>
-            )}
-
-            {!itemReallocateTarget && (
+            ) : loadingMoveItems ? (
+              <div className="flex items-center justify-center py-8 text-gray-500 gap-2">
+                <div className="animate-spin rounded-full h-5 w-5 border-2 border-indigo-600 border-t-transparent"></div>
+                <span>Cargando conceptos...</span>
+              </div>
+            ) : (
               <>
-                {moveItems.length > 0 && (
-                  <div className="mb-4 border border-indigo-200 rounded-lg p-3">
-                    <p className="text-sm font-semibold text-indigo-800 mb-2">Ítems de origen del monto a mover</p>
-                    {moveItems.filter(item => Number(item.paidUSD) > 0).map(item => (
-                      <label key={item.id} className="flex items-center justify-between gap-2 text-sm mb-2">
-                        <span>{item.description} — pagado {formatUsd(Number(item.paidUSD))}</span>
-                        <input
-                          type="number" min="0" max={Number(item.paidUSD)} step="0.01"
-                          value={moveSourceAmounts[item.id] || ''}
-                          onChange={event => setMoveSourceAmounts(prev => ({ ...prev, [item.id]: Number(event.target.value) || 0 }))}
-                          className="w-24 px-2 py-1 border border-gray-300 rounded-lg"
-                          placeholder="USD"
-                        />
-                      </label>
-                    ))}
+                {/* Resumen rápido del estudiante seleccionado */}
+                {mensualidadObj && (
+                  <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex justify-between items-center text-sm">
+                    <div>
+                      <span className="font-semibold text-emerald-900">Mensualidad de {modalStudentObj?.fullName || 'Estudiante'}:</span>
+                      <p className="text-xs text-emerald-700">
+                        Pagado: {formatUsd(Number(mensualidadObj.paidUSD))} · Total: {formatUsd(Number(mensualidadObj.amountUSD))}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      {mensualidadCredit > 0 ? (
+                        <span className="bg-emerald-600 text-white font-bold px-3 py-1 rounded-lg text-sm">
+                          A favor: {formatUsd(mensualidadCredit)}
+                        </span>
+                      ) : (
+                        <span className="bg-red-100 text-red-700 font-bold px-3 py-1 rounded-lg text-sm">
+                          Debe: {formatUsd(Math.max(0, Number(mensualidadObj.remainingUSD)))}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
 
-                <div className="mb-4">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Estudiante destino</label>
-                  <select
-                    value={moveTargetStudentId}
-                    onChange={(e) => setMoveTargetStudentId(e.target.value)}
-                    className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="">Seleccionar...</option>
-                    {studentOptions
-                      .filter(s => s.id !== resolveTxStudentId(selectedTransaction))
-                      .map(student => (
-                        <option key={student.id} value={student.id}>{student.fullName}</option>
-                      ))}
-                  </select>
+                {/* SECCIÓN A: Lista de deudas pendientes del estudiante */}
+                <div className="mb-5 bg-gray-50 border border-gray-200 rounded-xl p-4">
+                  <h4 className="text-sm font-bold text-gray-800 mb-1">
+                    2. Deudas pendientes de este estudiante
+                  </h4>
+                  <p className="text-xs text-gray-500 mb-3">
+                    Selecciona una deuda para asignarle dinero desde el saldo pagado/a favor del mismo estudiante (no cambia el saldo global).
+                  </p>
+
+                  {pendingDebts.length === 0 ? (
+                    <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 font-medium">
+                      ✅ Este estudiante no tiene deudas pendientes por conceptos.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {pendingDebts.map((debt) => {
+                        const isSelected = selectedDebtItemId === debt.id;
+                        const rem = Number(debt.remainingUSD);
+                        return (
+                          <div
+                            key={debt.id}
+                            onClick={() => {
+                              setSelectedDebtItemId(debt.id);
+                              if (!sourcePaidItemId && paidSourceItems.length > 0) {
+                                const mens = paidSourceItems.find(i => i.category === 'MENSUALIDAD') || paidSourceItems[0];
+                                setSourcePaidItemId(mens.id);
+                              }
+                              setReallocateAmountUSD(String(rem));
+                            }}
+                            className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                              isSelected
+                                ? 'border-indigo-600 bg-white shadow-sm'
+                                : 'border-gray-200 bg-white hover:border-indigo-300'
+                            }`}
+                          >
+                            <div className="flex justify-between items-center">
+                              <div>
+                                <p className="font-semibold text-sm text-gray-800">{debt.description}</p>
+                                <p className="text-xs text-gray-500">
+                                  Total: {formatUsd(Number(debt.amountUSD))} · Pagado: {formatUsd(Number(debt.paidUSD))}
+                                </p>
+                              </div>
+                              <div className="text-right">
+                                <p className="text-xs text-gray-500">Falta:</p>
+                                <p className="font-bold text-red-600">{formatUsd(rem)}</p>
+                              </div>
+                            </div>
+
+                            {isSelected && (
+                              <div className="mt-3 pt-3 border-t border-indigo-100 space-y-3" onClick={(e) => e.stopPropagation()}>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1">
+                                      Sacar saldo de:
+                                    </label>
+                                    <select
+                                      value={sourcePaidItemId}
+                                      onChange={(e) => setSourcePaidItemId(e.target.value)}
+                                      className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm"
+                                    >
+                                      <option value="">Selecciona concepto con saldo...</option>
+                                      {paidSourceItems.map((src) => (
+                                        <option key={src.id} value={src.id}>
+                                          {src.description} (Pagado: {formatUsd(Number(src.paidUSD))})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1">
+                                      Monto a aplicar (USD):
+                                    </label>
+                                    <div className="flex gap-2">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        max={rem}
+                                        value={reallocateAmountUSD}
+                                        onChange={(e) => setReallocateAmountUSD(e.target.value)}
+                                        className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm font-bold"
+                                        placeholder="0.00"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setReallocateAmountUSD(String(rem))}
+                                        className="px-2.5 py-2 bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold hover:bg-indigo-200 whitespace-nowrap"
+                                      >
+                                        Saldar
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {selectedPaidSourceObj && (
+                                  <p className="text-xs text-gray-500">
+                                    Disponible en <strong>{selectedPaidSourceObj.description}</strong>: {formatUsd(Number(selectedPaidSourceObj.paidUSD))}
+                                  </p>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={handleReallocateSameStudent}
+                                  disabled={movingPayment || !sourcePaidItemId || !(parseFloat(reallocateAmountUSD) > 0)}
+                                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors"
+                                >
+                                  {movingPayment ? 'Aplicando...' : `Reasignar ${formatUsd(parseFloat(reallocateAmountUSD) || 0)} a esta deuda`}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                <div className="mb-5">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Monto a mover (Bs)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    max={selectedTransaction.amount || 0}
-                    value={moveAmountBs || ''}
-                    onChange={(e) => setMoveAmountBs(parseFloat(e.target.value) || 0)}
-                    className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    placeholder="0.00"
-                  />
-                  {moveAmountBs > 0 && moveAmountBs < (selectedTransaction.amount || 0) && (
-                    <p className="text-xs text-gray-500 mt-1">
-                      Quedarán {formatBs((selectedTransaction.amount || 0) - moveAmountBs)} en el estudiante origen.
+                {/* SECCIÓN B: Mover saldo a otro hijo (solo si tiene más de 1 hijo) */}
+                {otherStudents.length > 0 && (
+                  <div className="border-t border-gray-200 pt-4">
+                    <h4 className="text-sm font-bold text-gray-800 mb-1">
+                      3. Mover saldo a otro hijo (estudiante)
+                    </h4>
+                    <p className="text-xs text-gray-500 mb-3">
+                      Esta opción sí mueve saldo de un estudiante a otro (ej. si un hijo tiene saldo a favor y otro tiene deuda).
                     </p>
-                  )}
-                  {moveAmountBs === (selectedTransaction.amount || 0) && (
-                    <p className="text-xs text-amber-600 mt-1">
-                      Se moverá el pago completo. La transacción original quedará como revertida.
-                    </p>
-                  )}
-                  {moveAmountBs > (selectedTransaction.amount || 0) && (
-                    <p className="text-xs text-red-600 mt-1">
-                      El monto no puede superar el original ({formatBs(selectedTransaction.amount || 0)}).
-                    </p>
-                  )}
-                </div>
+
+                    <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-gray-600 mb-1">
+                            Estudiante destino:
+                          </label>
+                          <select
+                            value={moveTargetStudentId}
+                            onChange={(e) => setMoveTargetStudentId(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm"
+                          >
+                            <option value="">Seleccionar hijo destino...</option>
+                            {otherStudents.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.fullName} (Saldo: {formatUsd(Number(st.balance || 0))})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {paidSourceItems.length > 0 && (
+                          <div>
+                            <label className="block text-xs font-semibold text-gray-600 mb-1">
+                              Descontar de (origen):
+                            </label>
+                            <select
+                              value={moveSourceAllocationItemId}
+                              onChange={(e) => setMoveSourceAllocationItemId(e.target.value)}
+                              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm"
+                            >
+                              <option value="">Mensualidad / Primer concepto con saldo</option>
+                              {paidSourceItems.map((src) => (
+                                <option key={src.id} value={src.id}>
+                                  {src.description} (Pagado: {formatUsd(Number(src.paidUSD))})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-600 mb-1">
+                          Monto a mover en Bolívares (Bs):
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max={selectedTransaction.amount || 0}
+                          value={moveAmountBs || ''}
+                          onChange={(e) => setMoveAmountBs(parseFloat(e.target.value) || 0)}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm font-bold"
+                          placeholder="0.00"
+                        />
+                        <p className="text-xs text-gray-500 mt-1">
+                          Equivale a <strong>{formatUsd(moveAmountBs / Number(selectedTransaction.bcvRate || 1))}</strong> (tasa original {Number(selectedTransaction.bcvRate || 0).toFixed(2)} Bs/USD). Máximo del depósito: {formatBs(selectedTransaction.amount || 0)}.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleMoveToOtherStudent}
+                        disabled={movingPayment || !moveTargetStudentId || !moveAmountBs || moveAmountBs <= 0}
+                        className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors"
+                      >
+                        {movingPayment ? 'Moviendo...' : 'Mover saldo al estudiante destino'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
-            <div className="flex justify-end space-x-3">
+            <div className="mt-5 pt-3 border-t border-gray-200 flex justify-end">
               <button
+                type="button"
                 onClick={closeMoveModal}
-                className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-100 transition-colors"
+                className="px-5 py-2 border border-gray-300 rounded-xl text-gray-700 hover:bg-gray-100 font-semibold text-sm"
               >
-                Cancelar
-              </button>
-              <button
-                onClick={handleMovePayment}
-                disabled={
-                  movingPayment ||
-                  (itemReallocateTarget
-                    ? (!itemReallocateSource || itemReallocateAmount <= 0)
-                    : (!moveTargetStudentId || moveAmountBs <= 0 || moveAmountBs > (selectedTransaction.amount || 0)))
-                }
-                className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors inline-flex items-center gap-2"
-              >
-                {movingPayment ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
-                    Moviendo...
-                  </>
-                ) : (
-                  'Confirmar'
-                )}
+                Cerrar
               </button>
             </div>
           </div>
